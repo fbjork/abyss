@@ -1,0 +1,176 @@
+use super::*;
+use mesh::Mesh;
+const WHITE: u32 = 0xecf8fc;
+const AQUA: u32 = 0x4effff;
+const GOLD: u32 = 0xffbc4a;
+const INK: u32 = 0x031522;
+struct Panel<'a> {
+    m: &'a mut Mesh,
+    w: f32,
+}
+impl Panel<'_> {
+    fn pos(&self, p: Vec2) -> Vec3 {
+        vec3(p.x * 2. / self.w - 1., 1. - p.y / 450., 0.)
+    }
+    fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, c: u32, alpha: f32) {
+        self.m.kind = 10. + alpha;
+        self.m.quad(
+            self.pos(vec2(x + w * 0.5, y + h * 0.5)),
+            vec3(w / self.w, 0., 0.),
+            vec3(0., h / 900., 0.),
+            c,
+        )
+    }
+    fn line(&mut self, a: Vec2, b: Vec2, s: f32, c: u32) {
+        let d = (b - a).normalize_or_zero();
+        if d == Vec2::ZERO {
+            return;
+        }
+        let p = self.pos((a + b) * 0.5);
+        self.m.kind = 11.;
+        self.m.quad(
+            p,
+            self.pos(b + d * s * 0.36) - p,
+            self.pos(d.perp() * s * 0.5) - self.pos(Vec2::ZERO),
+            c,
+        )
+    }
+    fn label(&mut self, x: f32, y: f32, h: f32, space: f32, text: &str, c: u32) {
+        for (i, ch) in text.chars().enumerate() {
+            // Stroke paths on a three by five point lattice.
+            let paths = match ch {
+                'A' => "c315e 68",
+                'B' => "0ce86 0258",
+                'C' => "20ce",
+                'D' => "0cdb510",
+                'E' => "20ce 67",
+                'F' => "20c 68",
+                'G' => "20ce87",
+                'H' => "0c 2e 68",
+                'I' => "02 1d ce",
+                'L' => "0ce",
+                'M' => "c072e",
+                'N' => "c0e2",
+                'O' => "02ec0",
+                'P' => "c0286",
+                'Q' => "02ec0 7e",
+                'R' => "c0286 7e",
+                'S' => "2068ec",
+                'T' => "02 1d",
+                'U' => "0ce2",
+                'V' => "09db2",
+                'W' => "0c7e2",
+                'Y' => "072 7d",
+                'Z' => "02ce",
+                '0' => "02ec0",
+                '1' => "31d ce",
+                '2' => "0286ce",
+                '3' => "02ec 78",
+                '4' => "068 2e",
+                '5' => "2068ec",
+                '6' => "20ce86",
+                '7' => "02d",
+                '8' => "02ec0 68",
+                '9' => "8602ec",
+                _ => "",
+            };
+            let pt = |b: char| {
+                let j = b.to_digit(16).unwrap();
+                vec2(
+                    x + i as f32 * space + (j % 3) as f32 * h * 0.31,
+                    y + (j / 3) as f32 * h * 0.25,
+                )
+            };
+            for path in paths.split_whitespace() {
+                for (a, b) in path.chars().zip(path.chars().skip(1)) {
+                    self.line(pt(a), pt(b), (h * 0.13).max(1.6), c)
+                }
+            }
+        }
+    }
+}
+pub(super) fn overlay(m: &mut Mesh, g: &Game, vp: Mat4, aspect: f32) {
+    let w = aspect * 900.;
+    let mut u = Panel { m, w };
+    let path = route(g.cell, g.goal);
+    let ok = path.len() <= g.ap as usize;
+    let col = if ok { AQUA } else { 0xff7356 };
+    if g.path.is_empty() && !path.is_empty() {
+        let mut p = g.pos;
+        for &(x, y) in &path {
+            let q = tile(x, y);
+            u.m.kind = 0.;
+            for j in 0..4 {
+                let a = p.lerp(q, j as f32 * 0.25) + Vec3::Y * 0.035;
+                u.m.tube(a, a + (q - p) * 0.128, 0.032, col)
+            }
+            p = q;
+        }
+        let ndc = vp.project_point3(p);
+        let x = (1. + ndc.x) * w * 0.5;
+        let y = (1. - ndc.y) * 450.;
+        u.rect(x - 34., y - 63., 68., 31., INK, 0.89);
+        u.rect(x - 34., y - 63., 68., 1., col, 1.);
+        u.rect(x - 1., y - 32., 2., 21., col, 0.93);
+        u.label(
+            x - 24.,
+            y - 55.,
+            14.,
+            12.,
+            &format!("{:2} AP", path.len()),
+            WHITE,
+        )
+    }
+    u.rect(0., 0., 288., 136., INK, 0.72);
+    u.rect(25., 66., 238., 1., WHITE, 0.36);
+    for row in 0..3 {
+        let p = |i: f32| vec2(27. + i, 24. + row as f32 * 9. - (i * 0.144).sin() * 3.7);
+        for j in 0..44 {
+            u.line(p(j as f32), p(j as f32 + 1.), 3.5, WHITE)
+        }
+    }
+    u.label(94., 21., 24., 36., "ABYSS", WHITE);
+    u.rect(26., 82., 4., 15., AQUA, 1.);
+    u.label(43., 82., 14., 16., "RELAY 07", WHITE);
+    u.rect(27., 111., 7., 7., GOLD, 1.);
+    u.label(44., 109., 11., 11., "RESTORE POWER", 0xcee4ec);
+    u.rect(w - 239., 0., 239., 63., INK, 0.74);
+    u.label(w - 214., 24., 16., 14., "86 M", WHITE);
+    u.rect(w - 142., 20., 1., 24., AQUA, 0.6);
+    u.label(
+        w - 119.,
+        25.,
+        13.,
+        13.,
+        &format!("TURN {:02}", g.turn),
+        WHITE,
+    );
+    u.rect(20., 799., 334., 80., INK, 0.86);
+    u.rect(20., 799., 4., 80., AQUA, 1.);
+    u.label(46., 817., 16., 18., "VEGA", WHITE);
+    u.label(46., 853., 10., 11., "HP", WHITE);
+    for j in 0..6 {
+        u.rect(
+            82. + j as f32 * 23.,
+            851.,
+            19.,
+            12.,
+            if j < 4 { AQUA } else { 0x41606b },
+            1.,
+        )
+    }
+    u.label(246., 848., 15., 15., &format!("{:2} AP", g.ap), WHITE);
+    u.rect(w - 176., 818., 153., 56., INK, 0.88);
+    u.rect(w - 176., 818., 153., 2., GOLD, 1.);
+    u.label(w - 155., 839., 14., 14., "END TURN", GOLD);
+    if w > 1090. {
+        let x = w * 0.5 - 192.;
+        u.rect(x, 822., 384., 50., INK, 0.82);
+        u.label(x + 17., 841., 12., 11., "Q E", AQUA);
+        u.label(x + 62., 841., 12., 11., "ORBIT", WHITE);
+        u.label(x + 144., 841., 12., 11., "R", AQUA);
+        u.label(x + 167., 841., 12., 11., "RESET", WHITE);
+        u.label(x + 249., 841., 12., 11., "H", AQUA);
+        u.label(x + 272., 841., 12., 11., "HIDE UI", WHITE)
+    }
+}
