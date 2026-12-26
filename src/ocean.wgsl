@@ -60,6 +60,15 @@ fn luminance(c:vec3f)->f32{return dot(c,vec3f(.26,.63,.11));}
  let eye=f.eye.xyz;
  let dist=distance(p,eye);
  let v=(eye-p)/dist;
+ if o.k>8.5 {
+ let q=p.xz*.19;
+ let r=noise(q*1.7+t*.23)+.51*noise(q*4.2-t*.16)+.26*noise(q*8.+t*.38);
+ let ray=pow(max(.0,dot(-v,normalize(vec3f(.76,.36,-.49)))),16.);
+ let sky=vec3f(.015,.258,.335)+smoothstep(.08,.46,-v.y)*(.34+ray)*vec3f(.11,.48,.56)*(r+.58*caustic(q,t));
+ return vec4f(pow(sky,vec3f(2.2)),1.);
+ }
+ let shoulder=f.info.z<8.;
+
  let uv=p.xz+p.y*vec2f(.47,.94);
  let grain=hash(floor(uv*125.));
  let a=noise(uv*1.2)*.41+noise(uv*5.)*.25+noise(uv*17.)*.21+noise(uv*40.)*.13;
@@ -72,7 +81,7 @@ fn luminance(c:vec3f)->f32{return dot(c,vec3f(.26,.63,.11));}
  let hull=o.k>2.5 && o.k<3.5;
  let reef=o.k>3.5 && o.k<4.5;
  let squid=o.k>4.5 && o.k<5.5;
- let suit=o.k>5.5;
+ let suit=o.k>5.5 && o.k<7.5;
  if ground {
  let sand=sample_map(0,p.xz/6.,footprint/6.);
  let gravel=sample_map(1,p.xz/8.,footprint/8.);
@@ -212,6 +221,17 @@ fn luminance(c:vec3f)->f32{return dot(c,vec3f(.26,.63,.11));}
  if hull && p.x<4.8 && lightDist<.32 && abs(band.y)<.11 && abs(band.x)<.25 {col=vec3f(1.58,1.12,.68);}
  if hull && o.c.r>.99 && o.c.g>.78 {col=vec3f(1.48,.91,.53);}
  col+=vec3f(.78,.34,.085)*exp(-lightDist*3.95);
+ if shoulder {
+ let column=vec2f(atan2(v.z,v.x)*20.,v.y*2.1);
+ let scatter=noise(column+t*.09)*.7+.3*noise(column*3.-t*.22);
+ col+=vec3f(.024,.23,.29)*scatter*scatter*smoothstep(1.,12.,dist);
+ if suit && dist<2. {
+ col*=.82+grain*.2;
+ col+=vec3f(.15,.27,.32)*fres;
+ }
+ }
+ if o.k>7.5 {col=o.c*1.55;}
+ if squid {col+=f.goal.w*vec3f(1.,.4,.18);}
  let screen=o.pos.xy/f.info.xy-.5;
  col*=1.-.61*dot(screen,screen);
  return vec4f(pow(max(col,vec3f(0.)),vec3f(2.2)),1.);

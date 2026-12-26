@@ -12,15 +12,35 @@ const Y: Vec3 = Vec3::Y;
 const Z: Vec3 = Vec3::Z;
 pub const DIR: [f32; 4] = [2.04, 1.89, 2.71, 1.91];
 
-fn chest(i: usize, t: f32) -> Vec3 {
+pub fn chest(i: usize, t: f32) -> Vec3 {
     let breathing = (t * 1.75 + i as f32 * 1.4).sin() * 0.013;
     v(0., [0.92, 0.79, 0.543, 0.85][i] + breathing, 0.)
 }
-pub fn lamp(p: Vec3, i: usize, t: f32) -> (Vec3, Vec3) {
-    let q = Quat::from_rotation_y(DIR[i]);
+// The stock is offset from the spine. Compensate for parallax at short range.
+fn stock() -> Vec3 {
+    v(-0.139, 0.542, 0.23)
+}
+pub fn angles(p: Vec3, i: usize, t: f32, target: Vec3) -> (f32, f32) {
+    let delta = target - p - chest(i, t);
+    let flat = delta.xz().length();
+    let yaw = delta.x.atan2(delta.z) - (stock().x / flat).asin();
+    let range = (flat * flat - stock().x.powi(2)).sqrt() - stock().z;
+    (yaw, (delta.y - stock().y).atan2(range))
+}
+pub fn muzzle(p: Vec3, i: usize, t: f32, target: Vec3) -> Vec3 {
+    let (yaw, pitch) = angles(p, i, t, target);
+    p + Quat::from_rotation_y(yaw)
+        * (chest(i, t) + stock() + Quat::from_rotation_x(-pitch) * Z * 1.23)
+}
+pub fn lamp(p: Vec3, i: usize, t: f32, target: Option<Vec3>) -> (Vec3, Vec3) {
+    let q = Quat::from_rotation_y(target.map_or(DIR[i], |a| angles(p, i, t, a).0));
+    let pos = p + q * (chest(i, t) + v(-0.146, 0.857, 0.438));
     (
-        p + q * (chest(i, t) + v(0.146, 0.857, 0.438)),
-        q * v(0., [-0.22, -0.29, -0.09, -0.18][i], 1.).normalize(),
+        pos,
+        target.map_or_else(
+            || q * v(0., [-0.22, -0.29, -0.09, -0.18][i], 1.).normalize(),
+            |a| (a - pos).normalize(),
+        ),
     )
 }
 
@@ -59,18 +79,19 @@ fn leg(m: &mut Mesh, hip: Vec3, knee: Vec3, foot: Vec3) {
         )
     }
 }
-fn arm(m: &mut Mesh, s: f32) {
+fn arm(m: &mut Mesh, s: f32, pitch: Quat) {
     let a = v(0.277 * s, 0.534, 0.112);
-    let b = if s > 0. {
-        v(0.368, 0.259, 0.199)
+    let b = if s < 0. {
+        v(-0.368, 0.259, 0.199)
     } else {
-        v(-0.215, 0.319, 0.422)
+        v(0.215, 0.319, 0.422)
     };
-    let hand = if s > 0. {
-        v(0.144, 0.409, 0.455)
+    let hand = if s < 0. {
+        v(-0.144, 0.409, 0.455)
     } else {
-        v(0.093, 0.435, 0.774)
+        v(-0.093, 0.435, 0.774)
     };
+    let hand = stock() + pitch * (hand - stock());
     m.pipe(a, b, 0.116, 0.09, SUIT, 14);
     m.bead(b, 0.094, SEAL);
     m.pipe(b, hand, 0.093, 0.064, SUIT, 14);
@@ -109,7 +130,7 @@ fn arm(m: &mut Mesh, s: f32) {
     }
 }
 fn rifle(m: &mut Mesh) {
-    let a = v(0.139, 0.491, 0.23);
+    let a = v(-0.139, 0.491, 0.23);
     m.block(a + Z * 0.117, v(0.048, 0.071, 0.156), SUIT);
     m.block(a + Z * 0.344, v(0.059, 0.069, 0.163), SEAL);
     m.block(a + Z * 0.472, v(0.046, 0.042, 0.152), SHELL);
@@ -203,7 +224,7 @@ fn pack(m: &mut Mesh, s: f32) {
         )
     }
 }
-pub fn build(m: &mut Mesh, i: usize, t: f32, walking: bool) {
+pub fn build(m: &mut Mesh, i: usize, t: f32, walking: bool, elevation: f32) {
     m.kind = 6.;
     let root = chest(i, t);
     for s in [-1., 1.] {
@@ -245,7 +266,7 @@ pub fn build(m: &mut Mesh, i: usize, t: f32, walking: bool) {
     m.block(v(0., 0.315, -0.137), v(0.238, 0.288, 0.073), SEAL);
     for s in [-1., 1.] {
         pack(m, s);
-        arm(m, s);
+        arm(m, s, Quat::from_rotation_x(-elevation));
         for j in 0..3 {
             let p = v(s * 0.263, 0.053, -0.132 + 0.139 * j as f32);
             m.block(p, v(0.065, 0.092, 0.061), 0x363f3c);
@@ -253,11 +274,45 @@ pub fn build(m: &mut Mesh, i: usize, t: f32, walking: bool) {
             m.block(p + X * s * 0.073, v(0.008, 0.021, 0.016), TRIM);
         }
     }
+    let start = m.v.len();
     rifle(m);
+    let body = Quat::from_rotation_y(m.yaw);
+    let pivot = m.origin + body * stock();
+    let lift = body * Quat::from_rotation_x(-elevation) * body.inverse();
+    for vertex in &mut m.v[start..] {
+        vertex.p = pivot + lift * (vertex.p - pivot);
+        vertex.n = lift * vertex.n;
+    }
     let head = v(0., 0.794, 0.222);
     m.pipe(head - Y * 0.2, head - Y * 0.134, 0.231, 0.21, SEAL, 20);
     m.pipe(head - Y * 0.153, head - Y * 0.127, 0.224, 0.221, TRIM, 20);
     m.ball(head, v(0.226, 0.225, 0.242), SUIT, 14);
+    // The rear shell, locking collar and service panel are visible in shoulder view.
+    for (z, r, c) in [
+        (-0.054, 0.224, SEAL),
+        (-0.044, 0.225, SHELL),
+        (-0.029, 0.228, SEAL),
+    ] {
+        m.pipe(head + Z * z, head + Z * (z + 0.009), r, r, c, 32);
+    }
+    m.block(head - Z * 0.231, v(0.092, 0.048, 0.014), SEAL);
+    m.block(head - Z * 0.247, v(0.079, 0.037, 0.004), SHELL);
+    for j in 0..5 {
+        m.block(
+            head + v(-0.052 + j as f32 * 0.026, 0., -0.252),
+            v(0.006, 0.019, 0.003),
+            if j == i { 0x85ffff } else { SEAL },
+        );
+    }
+    for s in [-1., 1.] {
+        let mut last = head + v(s * 0.12, -0.105, -0.179);
+        for j in 1..18 {
+            let theta = -0.55 + j as f32 * 0.127;
+            let q = head + v(0.12 * s, theta.sin() * 0.193, -theta.cos() * 0.207);
+            m.tube(last, q, 0.009, if j == 13 { PAINT } else { SHELL });
+            last = q;
+        }
+    }
     m.ball(head + Z * 0.086, v(0.217, 0.198, 0.213), TRIM, 13);
     m.kind = 7.;
     m.ball(head + Z * 0.102, v(0.209, 0.181, 0.206), 0x09222a, 14);
@@ -273,7 +328,7 @@ pub fn build(m: &mut Mesh, i: usize, t: f32, walking: bool) {
             m.pipe(side + X * s * f, side + X * s * (f + 0.021), r, r, c, 14)
         }
     }
-    let lamp = v(0.146, 0.857, 0.438);
+    let lamp = v(-0.146, 0.857, 0.438);
     m.tube(lamp - Z * 0.176, lamp, 0.063, SEAL);
     m.tube(lamp - Z * 0.04, lamp, 0.065, TRIM);
     m.bead(lamp, 0.048, 0xffffff);

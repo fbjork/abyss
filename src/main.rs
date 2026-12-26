@@ -1,3 +1,5 @@
+mod combat;
+use combat::*;
 mod diver;
 mod gpu;
 mod hud;
@@ -19,58 +21,87 @@ struct Game {
     yaw: f32,
     zoom: f32,
     pitch: f32,
-    cell: Cell,
+    squad: [Member; 4],
+    active: usize,
+    aim: bool,
+    hp: u8,
+    shot: Option<Shot>,
     goal: Cell,
-    pos: Vec3,
+
     path: VecDeque<Cell>,
-    ap: i32,
+
     turn: i32,
     ui: bool,
     time: f32,
 }
 // Breadth-first search on the square dive area. The northwest and
 // northeast corners are occupied by the station and reef.
-fn route(start: Cell, goal: Cell) -> VecDeque<Cell> {
-    let mut queue = VecDeque::from([(start, VecDeque::new())]);
-    let mut seen = vec![start];
-    while let Some(((x, y), path)) = queue.pop_front() {
-        if (x, y) == goal {
-            return path;
-        }
-        for next in [(x + 1, y), (x, y - 1), (x - 1, y), (x, y + 1)] {
-            if seen.contains(&next)
-                || CRATES.contains(&next)
-                || next.0.abs() > 3
-                || next.1.abs() > 3
-                || matches!(next, (-3, -3) | (3, -2) | (3, -3) | (-2, -3) | (-3, -2))
-            {
-                continue;
-            }
-            seen.push(next);
-            let mut p = path.clone();
-            p.push_back(next);
-            queue.push_back((next, p))
-        }
-    }
-    VecDeque::new()
-}
 impl Game {
+    fn route(&self) -> VecDeque<Cell> {
+        let start = self.squad[self.active].cell;
+        let goal = self.goal;
+        if goal.0.abs() > 3 || goal.1.abs() > 3 {
+            return VecDeque::new();
+        }
+        let mut queue = VecDeque::from([(start, VecDeque::new())]);
+        let mut seen = vec![start];
+        while let Some(((x, y), path)) = queue.pop_front() {
+            if (x, y) == goal {
+                return path;
+            }
+            for next in [(x + 1, y), (x, y - 1), (x - 1, y), (x, y + 1)] {
+                if seen.contains(&next)
+                    || CRATES.contains(&next)
+                    || self.squad.iter().any(|unit| unit.cell == next)
+                    || ((next.0.abs() > 3 || next.1.abs() > 3)
+                        && !matches!(
+                            next,
+                            (-2, 4..=7) | (-1, 4) | (2, 4) | (3, 4..=5) | (-2, -5) | (-1, -5..=-4)
+                        ))
+                    || matches!(next, (-3, -3) | (3, -2) | (3, -3) | (-2, -3) | (-3, -2))
+                {
+                    continue;
+                }
+                seen.push(next);
+                let mut p = path.clone();
+                p.push_back(next);
+                queue.push_back((next, p))
+            }
+        }
+        VecDeque::new()
+    }
     fn new() -> Self {
         Self {
             yaw: 0.,
             zoom: 23.,
             pitch: 0.48,
-            cell: (-2, 3),
+            active: 0,
+            aim: false,
+            hp: HEALTH,
+            shot: None,
+            squad: std::array::from_fn(|i| Member {
+                cell: START[i],
+                pos: [
+                    tile(-2, 3),
+                    vec3(-6.15, 0., 4.1),
+                    vec3(-0.16, 0., 5.65),
+                    vec3(1.38, 0., -5.72),
+                ][i],
+                ap: 12,
+            }),
             goal: (1, -3),
-            pos: tile(-2, 3),
+
             path: VecDeque::new(),
-            ap: 12,
+
             turn: 4,
             ui: true,
             time: 0.,
         }
     }
     fn camera(&self, aspect: f32) -> (Mat4, Vec3) {
+        if self.aim {
+            return self.shoulder(aspect);
+        }
         let eye = Quat::from_rotation_y(self.yaw)
             * vec3(0., self.pitch.sin(), self.pitch.cos())
             * self.zoom;
@@ -81,37 +112,96 @@ impl Game {
         )
     }
     fn hover(&mut self, uv: Vec2, aspect: f32) {
+        if self.aim || !self.ready() {
+            return;
+        }
         let (vp, e) = self.camera(aspect);
         let ray = vp.inverse().project_point3(uv.extend(0.9)) - e;
+        if ray.y >= -0.0001 {
+            return;
+        }
         let p = e - ray * (e.y / ray.y);
         let to = |q: Vec3| p.dot(q).round() as i32;
         let g = (to(tile(1, 0)), to(tile(0, 1)));
-        if self.path.is_empty() && !route(self.cell, g).is_empty() {
-            self.goal = g
+        self.goal = g;
+        if self.route().is_empty() {
+            self.goal = self.squad[self.active].cell
+        }
+    }
+    // Input is normalized to the same 900-unit canvas as the HUD.
+    fn click(&mut self, cursor: Vec2, aspect: f32) {
+        if !self.ready() {
+            return;
+        }
+        let w = aspect * 900.;
+        let pt = vec2((1. + cursor.x) * w * 0.5, (1. - cursor.y) * 450.);
+        let button =
+            |x: f32, width: f32| (818.0..=874.0).contains(&pt.y) && (x..=x + width).contains(&pt.x);
+        if self.ui {
+            if button(w - 176., 153.) {
+                return self.next();
+            }
+            if w > 1090. {
+                if button(w * 0.5 - 192., 184.) {
+                    return self.cycle();
+                }
+                if button(w * 0.5, 192.) {
+                    return if self.aim {
+                        self.fire()
+                    } else {
+                        self.toggle_aim()
+                    };
+                }
+                if self.aim && (pt.x - w * 0.5).abs() < 65. && (778.0..808.).contains(&pt.y) {
+                    return self.toggle_aim();
+                }
+            }
+        }
+        if self.aim {
+            return self.fire();
+        }
+        if !self.ui {
+            return;
+        }
+        let vp = self.camera(aspect).0;
+        let center = vp.project_point3(self.target());
+        let radius = (vp.project_point3(self.target() + Vec3::Y).y - center.y).abs();
+        if self.hp > 0 && ((center.truncate() - cursor) * vec2(aspect, 1.)).length() < radius * 1.45
+        {
+            self.toggle_aim()
+        } else {
+            self.hover(cursor, aspect);
+            self.go()
         }
     }
     fn next(&mut self) {
-        if self.path.is_empty() {
+        if self.ready() {
             self.turn += 1;
-            self.ap = 12
+            for u in &mut self.squad {
+                u.ap = 12
+            }
         }
     }
     fn go(&mut self) {
-        let path = route(self.cell, self.goal);
-        if self.path.is_empty() && path.len() <= self.ap as usize {
-            self.ap -= path.len() as i32;
+        if self.aim {
+            return;
+        }
+        let path = self.route();
+        if self.path.is_empty() && path.len() <= self.squad[self.active].ap as usize {
+            self.squad[self.active].ap -= path.len() as i32;
             self.path = path
         }
     }
     fn update(&mut self, dt: f32) {
         self.time += dt;
+        self.tick_shot(dt);
         if let Some(&(x, y)) = self.path.front() {
-            let delta = tile(x, y) - self.pos;
+            let delta = tile(x, y) - self.squad[self.active].pos;
             if delta.length() <= dt * 3. {
-                self.pos = tile(x, y);
-                self.cell = self.path.pop_front().unwrap()
+                self.squad[self.active].pos = tile(x, y);
+                self.squad[self.active].cell = self.path.pop_front().unwrap()
             } else {
-                self.pos += delta.normalize() * dt * 3.
+                self.squad[self.active].pos += delta.normalize() * dt * 3.
             }
         }
     }
@@ -119,26 +209,37 @@ impl Game {
         let (vp, eye) = self.camera(w as f32 / h as f32);
         let sun = Mat4::orthographic_rh(-16., 16., -16., 16., 0.1, 70.)
             * Mat4::look_at_rh(vec3(0.36, 1., -0.47) * 30., Vec3::ZERO, Vec3::Y);
-        let positions = [
-            self.pos,
-            vec3(-6.15, 0., 4.1),
-            vec3(-0.16, 0., 5.65),
-            vec3(1.38, 0., -5.72),
-        ];
+        let positions = self.squad.map(|u| u.pos);
+        let aimed = self.aim.then_some(self.target());
         let mut data = vp.to_cols_array().to_vec();
         data.extend(sun.to_cols_array());
         data.extend(eye.extend(self.time).to_array());
-        data.extend([w as f32, h as f32, self.zoom, self.ui as i32 as f32]);
+        data.extend([
+            w as f32,
+            h as f32,
+            if self.aim { 5. } else { self.zoom },
+            (self.ui && !self.aim) as i32 as f32,
+        ]);
         for dir in [false, true] {
             for (i, p) in positions.into_iter().enumerate() {
-                let (l, d) = lamp(p, i, self.time);
+                let (l, d) = lamp(p, i, self.time, aimed.filter(|_| i == self.active));
                 data.extend(if dir { d } else { l }.extend(0.).to_array())
             }
         }
-        data.extend(self.pos.extend(1.).to_array());
-        data.extend([self.goal.0 as f32, self.goal.1 as f32, 0., 0.]);
-        let mut m = actors(self.time, positions, !self.path.is_empty());
+        data.extend(self.squad[self.active].pos.extend(1.).to_array());
+        data.extend([
+            self.goal.0 as f32,
+            self.goal.1 as f32,
+            self.kick(),
+            self.impact(),
+        ]);
+        let mut m = actors(self);
+        self.effects(&mut m);
         let n = m.i.len() as u32;
+        if self.aim {
+            m.kind = 9.;
+            m.quad(eye + Vec3::Y * 6., Vec3::X * 55., Vec3::Z * 55., 0xffffff);
+        }
         if self.ui {
             hud::overlay(&mut m, self, vp, w as f32 / h as f32)
         }
@@ -155,10 +256,21 @@ fn main() {
         ..Default::default()
     });
     let mut game = Game::new();
+    let combat_tour = std::env::args().any(|x| x == "--combat-tour");
+    let aim_capture = std::env::args().any(|x| x == "--aim");
+    let previews = std::env::args().any(|x| x == "--aim-preview");
     let tour = std::env::args().any(|x| x == "--tour");
     let retina = std::env::args().any(|x| x == "--retina");
-    if tour || retina || std::env::args().any(|x| x == "--capture") {
-        let (w, h) = if tour {
+    if combat_tour
+        || aim_capture
+        || previews
+        || tour
+        || retina
+        || std::env::args().any(|x| x == "--capture")
+    {
+        let (w, h) = if combat_tour {
+            (768, 432)
+        } else if tour || previews {
             (960, 540)
         } else if retina {
             (2560, 1440)
@@ -173,6 +285,37 @@ fn main() {
         );
         let tex = texture(&g.device, w, h, g.format, wgpu::TextureUsages::COPY_SRC);
         let view = tex.create_view(&Default::default());
+        if combat_tour {
+            std::fs::create_dir_all("combat").unwrap();
+            for frame in 0..84 {
+                match frame {
+                    6 => game.toggle_aim(),
+                    14 | 32 | 53 | 70 => game.fire(),
+                    26 | 46 | 64 => game.cycle(),
+                    _ => {}
+                }
+                game.render(&g, &view, w, h);
+                g.capture(&tex, w, h, &format!("combat/{frame:03}.png"));
+                game.update(1. / 12.);
+            }
+            assert_eq!(game.hp, 0);
+            return;
+        }
+        if aim_capture {
+            game.toggle_aim();
+            game.render(&g, &view, w, h);
+            g.capture(&tex, w, h, "aim.png");
+            return;
+        }
+        if previews {
+            game.toggle_aim();
+            for i in 0..4 {
+                game.render(&g, &view, w, h);
+                g.capture(&tex, w, h, &format!("aim-{i}.png"));
+                game.cycle();
+            }
+            return;
+        }
         if tour {
             std::fs::create_dir_all("tour").unwrap();
         }
@@ -229,18 +372,25 @@ fn main() {
                     }
                     WindowEvent::KeyboardInput { event, .. } if event.state.is_pressed() => {
                         if let PhysicalKey::Code(k) = event.physical_key {
+                            if event.repeat && !matches!(k, K::KeyQ | K::KeyE) {
+                                return;
+                            }
                             match k {
+                                K::Escape if game.aim => game.toggle_aim(),
+                                K::Tab => game.cycle(),
+                                K::KeyA => game.toggle_aim(),
+                                K::KeyF | K::Enter => game.fire(),
                                 K::Escape => el.exit(),
                                 K::KeyR => game = Game::new(),
                                 K::KeyH => game.ui = !game.ui,
                                 K::Space => game.next(),
-                                K::KeyQ => game.yaw -= 0.1,
-                                K::KeyE => game.yaw += 0.1,
+                                K::KeyQ if !game.aim => game.yaw -= 0.1,
+                                K::KeyE if !game.aim => game.yaw += 0.1,
                                 _ => (),
                             }
                         }
                     }
-                    WindowEvent::MouseWheel { delta, .. } => {
+                    WindowEvent::MouseWheel { delta, .. } if !game.aim => {
                         let z = match delta {
                             MouseScrollDelta::LineDelta(_, y) => y,
                             MouseScrollDelta::PixelDelta(p) => p.y as f32 * 0.03,
@@ -256,20 +406,9 @@ fn main() {
                         button: MouseButton::Left,
                         state: ElementState::Pressed,
                         ..
-                    } if game.ui => {
-                        if cursor.x > 1. - 352. / size.width as f32 * size.height as f32 / 900.
-                            && cursor.y < -0.81
-                        {
-                            game.next()
-                        } else {
-                            let old = game.goal;
-                            game.goal = game.cell;
-                            game.hover(cursor, size.width as f32 / size.height as f32);
-                            if game.goal == game.cell {
-                                game.goal = old
-                            } else {
-                                game.go()
-                            }
+                    } => {
+                        if size.width > 0 && size.height > 0 {
+                            game.click(cursor, size.width as f32 / size.height as f32);
                         }
                     }
                     WindowEvent::CursorMoved { position, .. } => {
@@ -277,7 +416,7 @@ fn main() {
                             2. * position.x as f32 / size.width as f32 - 1.,
                             1. - 2. * position.y as f32 / size.height as f32,
                         );
-                        if drag {
+                        if drag && !game.aim {
                             game.yaw += (cursor.x - uv.x) * 2.;
                             game.pitch = (game.pitch + uv.y - cursor.y).clamp(0.24, 1.31)
                         } else {
@@ -335,7 +474,7 @@ mod tests {
             g.yaw = angle;
             let (vp, _) = g.camera(1.5);
             let uv = vp.project_point3(tile(1, 2)).truncate();
-            g.goal = g.cell;
+            g.goal = g.squad[g.active].cell;
             g.hover(uv, 1.5);
             assert_eq!(g.goal, (1, 2))
         }
@@ -344,26 +483,47 @@ mod tests {
     fn movement_and_turn() {
         let mut g = Game::new();
         g.go();
-        assert_eq!(g.ap, 3);
+        assert_eq!(g.squad[g.active].ap, 3);
         assert!(!g.path.contains(&(0, 0)));
         g.next();
         assert_eq!(g.turn, 4);
         for _ in 0..400 {
             g.update(0.016)
         }
-        assert_eq!(g.cell, g.goal);
+        assert_eq!(g.squad[g.active].cell, g.goal);
         g.goal = (-2, 3);
         g.go();
         assert!(g.path.is_empty());
         g.next();
-        assert_eq!((g.turn, g.ap), (5, 12));
+        assert_eq!((g.turn, g.squad[g.active].ap), (5, 12));
         g.goal = (0, 0);
         g.go();
         assert!(g.path.is_empty());
     }
     #[test]
+    fn click_to_aim_switch_shoot_and_return() {
+        let mut g = Game::new();
+        let aspect = 16. / 9.;
+        let ndc = |x: f32, y: f32| vec2(x / 800. - 1., 1. - y / 450.);
+        g.click(
+            g.camera(aspect).0.project_point3(g.target()).truncate(),
+            aspect,
+        );
+        assert!(g.aim);
+        g.click(ndc(700., 840.), aspect);
+        assert_eq!(g.active, 1);
+        g.click(ndc(900., 840.), aspect);
+        assert!(g.shot.is_some());
+        g.update(2.);
+        g.click(ndc(800., 794.), aspect);
+        assert!(!g.aim);
+        assert_eq!(g.squad[1].ap, 8);
+        g.click(ndc(1480., 845.), aspect);
+        assert_eq!(g.squad[1].ap, 12);
+    }
+    #[test]
     fn scene_geometry() {
-        for m in [landscape(), actors(3., [Vec3::ZERO; 4], true)] {
+        for m in [landscape(), actors(&Game::new())] {
             assert!(m.v.iter().all(|v| v.p.is_finite() && v.n.is_finite()));
             assert!(m.i.iter().all(|&i| (i as usize) < m.v.len()));
         }

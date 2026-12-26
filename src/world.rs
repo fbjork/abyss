@@ -132,8 +132,8 @@ fn station(m: &mut Mesh) {
             let u = j as f32 / 23.;
             let end = v(
                 -6. + u * 7.,
-                4.11 + h - 0.88 * (u * 3.14).sin(),
-                -5. - u * 3.52 + h,
+                4.11 + h - 0.88 * (u * 3.14).sin() - 2.1 * u.powi(6),
+                -5. - u * 3.99 + h,
             );
             m.tube(prev, end, 0.073, if k == 0 { RUST } else { DARK });
             if j % 6 == 0 {
@@ -375,7 +375,9 @@ pub fn landscape() -> Mesh {
     m
 }
 pub use crate::diver::{lamp, DIR};
-pub fn actors(t: f32, positions: [Vec3; 4], walking: bool) -> Mesh {
+pub(super) fn actors(game: &crate::Game) -> Mesh {
+    let t = game.time;
+    let positions = game.squad.map(|u| u.pos);
     let mut m = Mesh {
         v: Vec::with_capacity(92000),
         i: Vec::with_capacity(350000),
@@ -383,11 +385,27 @@ pub fn actors(t: f32, positions: [Vec3; 4], walking: bool) -> Mesh {
     };
     for (i, p) in positions.into_iter().enumerate() {
         m.origin = p;
-        m.yaw = DIR[i];
-        crate::diver::build(&mut m, i, t, walking && i == 0);
+        let (yaw, elevation) = if game.aim && game.active == i {
+            let (yaw, pitch) = crate::diver::angles(p, i, t, game.target());
+            (yaw, pitch + 0.085 * game.kick())
+        } else {
+            (DIR[i], 0.)
+        };
+        m.yaw = yaw;
+        crate::diver::build(
+            &mut m,
+            i,
+            t,
+            !game.path.is_empty() && game.active == i,
+            elevation,
+        );
+
         for j in 0..23 {
             let y = (t * 0.7 + m.rand() * 4.).rem_euclid(4.);
             let r = 0.009 + m.rand() * 0.024;
+            if game.aim && game.active == i {
+                continue;
+            }
             m.bead(
                 v(
                     (j as f32 + y * 4.).sin() * 0.14,
@@ -399,63 +417,65 @@ pub fn actors(t: f32, positions: [Vec3; 4], walking: bool) -> Mesh {
             )
         }
     }
-    m.origin = v(6.88, 2.23 + 0.18 * t.sin(), -3.88);
-    m.yaw = -1.02;
-    m.kind = 5.;
-    m.ball(Vec3::ZERO, v(0.59, 0.475, 1.23), 0x424873, 22);
-    for i in 0..10 {
-        let z = i as f32 * 0.176 - 0.92;
-        let scale = (1. - z * z / 1.51).sqrt();
-        let mut a = v(0.59, 0.0, z);
-        for j in 0..23 {
-            let q = TAU * j as f32 / 22.;
-            let b = v(
-                q.cos() * 0.608 * scale,
-                q.sin() * 0.49 * scale,
-                z + 0.048 * (q * 3. + t).sin(),
-            );
-            if j > 0 {
-                m.tube(a, b, 0.012, 0xff7247)
+    if game.hp > 0 {
+        m.origin = game.target() + v(0.25, 0.18, -0.13) * game.impact();
+        m.yaw = -1.02;
+        m.kind = 5.;
+        m.ball(Vec3::ZERO, v(0.59, 0.475, 1.23), 0x424873, 22);
+        for i in 0..10 {
+            let z = i as f32 * 0.176 - 0.92;
+            let scale = (1. - z * z / 1.51).sqrt();
+            let mut a = v(0.59, 0.0, z);
+            for j in 0..23 {
+                let q = TAU * j as f32 / 22.;
+                let b = v(
+                    q.cos() * 0.608 * scale,
+                    q.sin() * 0.49 * scale,
+                    z + 0.048 * (q * 3. + t).sin(),
+                );
+                if j > 0 {
+                    m.tube(a, b, 0.012, 0xff7247)
+                }
+                a = b
             }
-            a = b
         }
-    }
-    m.ball(v(0., 0., 0.98), v(0.52, 0.46, 0.54), 0x665993, 14);
-    for s in [-1., 1.] {
-        let eye = v(s * 0.418, 0.07, 1.21);
-        m.bead(eye, 0.183, 0x273849);
-        m.bead(eye + v(s * 0.048, 0., 0.064), 0.144, 0xf2b548);
-        m.bead(eye + v(s * 0.085, 0., 0.095), 0.122, 0x031726);
-        m.bead(eye + v(s * 0.129, 0.05, 0.193), 0.034, BLUE)
-    }
-    for side in [-1., 1.] {
-        for j in 0..36 {
-            let z = j as f32 * 0.054 - 1.14;
-            let radius = 0.585 * (1. - z * z / 1.52).sqrt();
-            let edge = v(side * (radius + 0.13), 0.08 * (z * 8. + t * 4.).sin(), z);
-            m.pipe(
-                v(side * radius * 0.78, 0., z),
-                edge,
-                0.039,
-                0.019,
-                0x925598,
-                6,
-            );
-            m.bead(edge, 0.018, 0xeca88c)
+        m.ball(v(0., 0., 0.98), v(0.52, 0.46, 0.54), 0x665993, 14);
+        for s in [-1., 1.] {
+            let eye = v(s * 0.418, 0.07, 1.21);
+            m.bead(eye, 0.183, 0x273849);
+            m.bead(eye + v(s * 0.048, 0., 0.064), 0.144, 0xf2b548);
+            m.bead(eye + v(s * 0.085, 0., 0.095), 0.122, 0x031726);
+            m.bead(eye + v(s * 0.129, 0.05, 0.193), 0.034, BLUE)
         }
-    }
-    for i in 0..8 {
-        let a = i as f32 * 0.785;
-        let mut p = v(0., 0., 1.);
-        for j in 1..22 {
-            let u = j as f32 / 21.;
-            let b = v(
-                a.cos() * (0.3 + 0.73 * u) + 0.18 * (u * 7. + t + a).sin(),
-                a.sin() * (0.31 + u * 0.36) - u * 1.22,
-                1. + u * 1.35 + 0.19 * (a + t + u * 4.).cos(),
-            );
-            m.pipe(p, b, 0.106 - 0.092 * u, 0.1 - 0.092 * u, 0x9973a1, 8);
-            p = b
+        for side in [-1., 1.] {
+            for j in 0..36 {
+                let z = j as f32 * 0.054 - 1.14;
+                let radius = 0.585 * (1. - z * z / 1.52).sqrt();
+                let edge = v(side * (radius + 0.13), 0.08 * (z * 8. + t * 4.).sin(), z);
+                m.pipe(
+                    v(side * radius * 0.78, 0., z),
+                    edge,
+                    0.039,
+                    0.019,
+                    0x925598,
+                    6,
+                );
+                m.bead(edge, 0.018, 0xeca88c)
+            }
+        }
+        for i in 0..8 {
+            let a = i as f32 * 0.785;
+            let mut p = v(0., 0., 1.);
+            for j in 1..22 {
+                let u = j as f32 / 21.;
+                let b = v(
+                    a.cos() * (0.3 + 0.73 * u) + 0.18 * (u * 7. + t + a).sin(),
+                    a.sin() * (0.31 + u * 0.36) - u * 1.22,
+                    1. + u * 1.35 + 0.19 * (a + t + u * 4.).cos(),
+                );
+                m.pipe(p, b, 0.106 - 0.092 * u, 0.1 - 0.092 * u, 0x9973a1, 8);
+                p = b
+            }
         }
     }
     m.origin = Vec3::ZERO;

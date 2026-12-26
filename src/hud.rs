@@ -48,6 +48,7 @@ impl Panel<'_> {
                 'G' => "20ce87",
                 'H' => "0c 2e 68",
                 'I' => "02 1d ce",
+                'K' => "0c 26e",
                 'L' => "0ce",
                 'M' => "c072e",
                 'N' => "c0e2",
@@ -60,6 +61,7 @@ impl Panel<'_> {
                 'U' => "0ce2",
                 'V' => "09db2",
                 'W' => "0c7e2",
+                'X' => "0e 2c",
                 'Y' => "072 7d",
                 'Z' => "02ce",
                 '0' => "02ec0",
@@ -92,12 +94,13 @@ impl Panel<'_> {
 pub(super) fn overlay(m: &mut Mesh, g: &Game, vp: Mat4, aspect: f32) {
     let w = aspect * 900.;
     let mut u = Panel { m, w };
-    let path = route(g.cell, g.goal);
-    let ok = path.len() <= g.ap as usize;
+    let member = g.squad[g.active];
+    let path = g.route();
+    let ok = path.len() <= member.ap as usize;
     let col = if ok { AQUA } else { 0xff7356 };
-    if g.path.is_empty() && !path.is_empty() {
+    if !g.aim && g.path.is_empty() && !path.is_empty() {
         // Round the preview inside each cell. Movement still uses the exact tile centres.
-        let mut p = g.pos;
+        let mut p = member.pos;
         u.m.kind = 0.;
         for (index, &(x, y)) in path.iter().enumerate() {
             let q = tile(x, y);
@@ -146,7 +149,18 @@ pub(super) fn overlay(m: &mut Mesh, g: &Game, vp: Mat4, aspect: f32) {
     u.rect(26., 82., 4., 15., AQUA, 1.);
     u.label(43., 82., 14., 16., "RELAY 07", WHITE);
     u.rect(27., 111., 7., 7., GOLD, 1.);
-    u.label(44., 109., 11., 11., "RESTORE POWER", 0xcee4ec);
+    u.label(
+        44.,
+        109.,
+        11.,
+        11.,
+        if g.hp == 0 {
+            "AREA CLEAR"
+        } else {
+            "CLEAR RELAY"
+        },
+        0xcee4ec,
+    );
     u.rect(w - 239., 0., 239., 63., INK, 0.74);
     u.label(w - 214., 24., 16., 14., "86 M", WHITE);
     u.rect(w - 142., 20., 1., 24., AQUA, 0.6);
@@ -160,7 +174,7 @@ pub(super) fn overlay(m: &mut Mesh, g: &Game, vp: Mat4, aspect: f32) {
     );
     u.rect(20., 799., 334., 80., INK, 0.86);
     u.rect(20., 799., 4., 80., AQUA, 1.);
-    u.label(46., 817., 16., 18., "VEGA", WHITE);
+    u.label(46., 817., 16., 18., NAMES[g.active], WHITE);
     u.label(46., 853., 10., 11., "HP", WHITE);
     for j in 0..6 {
         u.rect(
@@ -172,18 +186,75 @@ pub(super) fn overlay(m: &mut Mesh, g: &Game, vp: Mat4, aspect: f32) {
             1.,
         )
     }
-    u.label(246., 848., 15., 15., &format!("{:2} AP", g.ap), WHITE);
+    u.label(246., 848., 15., 15., &format!("{:2} AP", member.ap), WHITE);
     u.rect(w - 176., 818., 153., 56., INK, 0.88);
     u.rect(w - 176., 818., 153., 2., GOLD, 1.);
     u.label(w - 155., 839., 14., 14., "END TURN", GOLD);
+    if g.aim && g.hp > 0 {
+        let ndc = vp.project_point3(g.target());
+        let point = vec2((1. + ndc.x) * w * 0.5, (1. - ndc.y) * 450.);
+        let hit = g.impact() > 0.;
+        let color = if hit { GOLD } else { WHITE };
+        for x in [-1., 1.] {
+            for y in [-1., 1.] {
+                let corner = point + vec2(x, y) * (43. + g.kick() * 11.);
+                u.line(corner, corner - Vec2::X * x * 13., 2.6, color);
+                u.line(corner, corner - Vec2::Y * y * 13., 2.6, color);
+                if hit {
+                    u.line(point + vec2(x, y) * 6., point + vec2(x, y) * 16., 3., GOLD);
+                }
+            }
+        }
+        u.rect(point.x - 2., point.y - 2., 4., 4., WHITE, 1.);
+        u.rect(point.x - 47., point.y - 72., 94., 15., INK, 0.8);
+        for i in 0..HEALTH {
+            u.rect(
+                point.x - 43. + 22. * i as f32,
+                point.y - 68.,
+                19.,
+                7.,
+                if i < g.hp { 0xff6949 } else { 0x364553 },
+                1.,
+            );
+        }
+        u.rect(point.x + 50., point.y - 76., 92., 24., INK, 0.78);
+        u.label(
+            point.x + 60.,
+            point.y - 70.,
+            13.,
+            12.,
+            if hit { "HIT" } else { "LOCKED" },
+            color,
+        );
+    }
+    if g.hp == 0 {
+        u.rect(w * 0.5 - 151., 38., 302., 44., INK, 0.86);
+        u.label(w * 0.5 - 126., 53., 13., 13., "TARGET DOWN   R RESET", AQUA);
+    }
     if w > 1090. {
         let x = w * 0.5 - 192.;
-        u.rect(x, 822., 384., 50., INK, 0.82);
-        u.label(x + 17., 841., 12., 11., "Q E", AQUA);
-        u.label(x + 62., 841., 12., 11., "ORBIT", WHITE);
-        u.label(x + 144., 841., 12., 11., "R", AQUA);
-        u.label(x + 167., 841., 12., 11., "RESET", WHITE);
-        u.label(x + 249., 841., 12., 11., "H", AQUA);
-        u.label(x + 272., 841., 12., 11., "HIDE UI", WHITE)
+        u.rect(x, 818., 184., 56., INK, 0.88);
+        u.rect(x, 818., 184., 2., AQUA, 1.);
+        u.label(x + 21., 840., 13., 12., "TAB   NEXT", WHITE);
+        let enabled = g.ready() && g.hp > 0 && (!g.aim || member.ap >= COST);
+        let color = if enabled { GOLD } else { 0x95a4ab };
+        u.rect(x + 192., 818., 192., 56., INK, 0.88);
+        u.rect(x + 192., 818., 192., 2., color, 1.);
+        let action = if g.hp == 0 {
+            "AREA CLEAR"
+        } else if !g.aim {
+            "A   AIM"
+        } else if g.shot.is_some() {
+            "FIRING"
+        } else if member.ap < COST {
+            "LOW AP"
+        } else {
+            "F  FIRE  4 AP"
+        };
+        u.label(x + 213., 840., 13., 12., action, color);
+        if g.aim {
+            u.rect(x + 128., 778., 123., 30., INK, 0.83);
+            u.label(x + 140., 788., 12., 11., "A   BACK", WHITE)
+        }
     }
 }
