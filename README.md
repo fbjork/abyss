@@ -20,9 +20,27 @@ The live Siren portrait opens with *Signal*, a 48-second original theme. Press *
 
 ## Campaign
 
-Choose **New Campaign** or press Enter. Select Relay 07 on the trench chart, read Vega’s message and deploy. The map unlocks Keel Wreck and Glass Vents after the first dive. Recover both leads and build sonar to find the last site. Select any completed site to reread its crew log.
+Choose **New Campaign** or press N. Click a difficulty or use the number keys. Enter selects Normal. Your choice carries through retries and saves. Earlier checkpoints use Normal and unlock research for sites already cleared.
+
+| Key | Difficulty | Enemy health | Air |
+| --- | --- | --- | --- |
+| 1 | Easy | 1 HP less per alien | One extra turn |
+| 2 | Normal | Standard | Standard |
+| 3 | Hard | 1 HP more per alien | Standard |
+
+![New campaign difficulty](difficulty.png)
+
+Select Relay 07 on the trench chart, read Vega’s message and deploy. The map unlocks Keel Wreck and Glass Vents after the first dive. Recover both leads and build sonar to find the last site. Select any completed site to reread its crew log.
 
 ![Trench chart](chart.png)
+
+### Captures and research
+
+A successful mission automatically recovers one specimen of each species present and its weapons. Aborted and failed dives yield no samples. Click **Research** from the chart or base, or press **L** there or after a victory. Click Study or press **1–7** in the lab to spend alloy immediately. Each project permanently upgrades the whole squad for this campaign.
+
+![Nereid lab](lab.png)
+
+Specimens cost 15 alloy each. Siren gills give an extra turn of air, Knifefin senses reduce ambush range to 2 m, Husk plates reduce damage from Husks by one, Warden tendons add 2 AP per diver each turn and Reaver carapace doubles cover protection. Each weapon costs 25 alloy to study. The arc rifle adds one damage against full-health enemies. The void lance lowers shot cost by 1 AP and stacks with the armory.
 
 At Nereid Base, click an empty bay sharing an edge with a connected room, then select a module. You start with 70 alloy and two free power. Each module is unique and uses one power except the reactor. Click an installed room to recycle it for a full refund. The remaining base must stay connected and powered.
 
@@ -40,7 +58,7 @@ The game saves a single checkpoint in `~/.abyss-campaign` when you start a campa
 
 ## Diving
 
-Reach every gold escape pod and eliminate all attackers before the squad runs out of air. Walking through a pod’s tile rescues the crew. The first three dives have four turns each. The last has three. The air plant adds one turn per dive.
+Reach every gold escape pod and eliminate all attackers before the squad runs out of air. Walking through a pod’s tile rescues the crew. Before upgrades on Normal and Hard, the first three dives have four turns each. The last has three. The air plant adds one turn per dive.
 
 Watch for the Siren’s burning central slit, the Knifefin’s three orbiting blades and the Husk’s suspended layers of shell.
 
@@ -52,13 +70,20 @@ Each diver starts with **4 HP**. The right panel shows health and remaining AP. 
 
 A **red exclamation mark** means the alien has a reaction available. The first hit it survives each round makes it move toward a firing position and counterattack the shooter if in range. A Knifefin can instead spend its reaction to intercept a diver passing within three metres. Counterattacks deal one less damage than regular attacks. The camera returns to the tactical view during a reaction.
 
-When you end the turn, each surviving alien moves and attacks once, even if it already countered. Aliens favor nearby and wounded divers. They swim over low obstacles and can circle around cover. A crate or site obstacle between the attacker and diver absorbs one point of ranged damage. This can block a counterattack entirely.
+When you end the turn, each surviving alien moves and attacks once, even if it already countered. Aliens favor nearby and wounded divers. Swimmers can cross low obstacles. Armed bipeds look for clear routes around crates and hazards. A crate or site obstacle between the attacker and diver absorbs one point of ranged damage. This can block a counterattack entirely.
 
-| Attacker | HP | Regular attack | Tactic |
+| Attacker | Normal HP | Regular attack | Tactic |
 | --- | ---: | --- | --- |
 | Siren | 4 | 2 damage within 11.5 m | Fires long-range bolts and seeks open angles |
 | Knifefin | 2 | 3 damage within 2.15 m | Rushes divers and ignores cover |
 | Husk | 3 | 2 damage within 5 m | Closes in slowly with paired emitters |
+| Warden | 2 | 2 damage within 9 m | Flanks with an arc rifle |
+| Reaver | 3 | 3 damage within 7 m | Advances with a void lance |
+
+![Warden at Relay 07](dive-warden.png)
+![Reaver at Keel Wreck](dive-reaver.png)
+
+Dives have a looping regulator breath, footfalls synchronized to the stride and a harpoon discharge. Moving and attacking aliens have distinct pitches and weapon layers. On a lethal hit the alien cries out, rolls onto the seabed and makes a separate impact sound. The body remains there for the rest of the dive.
 
 ![Squad under attack](assault.png)
 
@@ -86,11 +111,11 @@ When you end the turn, each surviving alien moves and attacks once, even if it a
 
 Divers turn their heads and shoulders into bends before their hips follow. They slow down for tight turns, plant their boots in time with distance traveled and keep facing their last direction of travel. Lin stands to walk and kneels again on arrival.
 
-Each surviving diver has 12 AP per turn. Walking costs 1 AP per tile and shooting costs 4 AP. The central seven-by-seven movement area has blocked cells and entry paths for the three supporting divers. An amber path warns of a Knifefin ambush. A red preview exceeds the current diver’s AP. Wait until a move or shot finishes before changing divers.
+Before upgrades, each surviving diver has 12 AP per turn. Walking costs 1 AP per tile and shooting costs 4 AP. The central seven-by-seven movement area has blocked cells and entry paths for the three supporting divers. An amber path warns of a Knifefin ambush. A red preview exceeds the current diver’s AP. Wait until a move or shot finishes before changing divers.
 
 ![Shoulder camera](aim.png)
 
-Harpoons track the selected target and deal one damage on impact. Player shots always hit and cannot injure teammates. An alien killed by a shot cannot counter it. Switch shooters with Tab to avoid exposing a wounded diver to a fresh reaction. The four sites share the same station and reef with different hazards and enemy groups.
+Harpoons track the selected target and deal one base damage on impact. Player shots always hit and cannot injure teammates. An alien killed by a shot cannot counter it. Switch shooters with Tab to avoid exposing a wounded diver to a fresh reaction. The four sites share the same station and reef with different hazards and enemy groups.
 
 ## Reproduce the preview
 
@@ -114,7 +139,14 @@ Use `--title` for a 1080p title frame. The `--intro-tour` option renders the men
 ffmpeg -framerate 12 -i intro/%03d.png -f f32le -ac 2 -ar 48000 -i intro/track.f32 -c:v libx264 -crf 16 -pix_fmt yuv420p -c:a aac -b:a 192k intro.mp4
 ```
 
-The campaign preview writes title.png, chart.png, base.png, counter.png, assault.png and dive*.png without touching your checkpoint. The assault tour records a shot and the ensuing alien turn from the final dive. Encode it with `ffmpeg -framerate 10 -i assault/%03d.png -c:v libx264 -crf 16 -pix_fmt yuv420p assault.mp4`. The standalone capture modes bypass the campaign for the original combat demo. Use `--aim` to write aim.png, or `--aim-preview` for all four shoulder cameras. The `--combat-tour` option renders an 84-frame encounter. To encode it at 12 fps, run
+Use the following commands to render a short encounter with sound and encode it in FFmpeg.
+
+```sh
+cargo run --locked --release -- --sound-tour
+ffmpeg -framerate 10 -i encounter/%03d.png -f f32le -ar 48000 -ac 2 -i encounter/track.f32 -c:v libx264 -crf 15 -pix_fmt yuv420p -c:a aac -b:a 192k Encounter.mp4
+```
+
+The campaign preview writes title.png, difficulty.png, lab.png, chart.png, base.png, counter.png, assault.png and dive*.png without touching your checkpoint. The assault tour records a shot and the ensuing alien turn from the final dive. Encode it with `ffmpeg -framerate 10 -i assault/%03d.png -c:v libx264 -crf 16 -pix_fmt yuv420p assault.mp4`. The standalone capture modes bypass the campaign for the original combat demo. Use `--aim` to write aim.png, or `--aim-preview` for all four shoulder cameras. The `--combat-tour` option renders an 84-frame encounter. To encode it at 12 fps, run
 
 ```sh
 ffmpeg -framerate 12 -i combat/%03d.png -c:v libx264 -crf 16 -pix_fmt yuv420p -movflags +faststart combat.mp4
@@ -131,7 +163,8 @@ These modes use the same scene, renderer and shaders as the window. They advance
 ## Implementation and verification
 
 - `src/campaign.rs` manages checkpoints, progression, room placement and mission outcomes. `src/campaign/display.rs` draws menus and handles their hit targets.
-- `src/music.rs` loops the title music and handles fades. `src/xeno.rs` builds and animates all three aliens. `src/motion.rs` controls diver turns, stride and foot placement.
+- `src/music.rs` loops the title music and handles fades. `src/xeno.rs` builds and animates all five aliens. `src/motion.rs` controls diver turns, stride and foot placement.
+- `src/sound.rs` mixes combat sound effects with breathing. `src/research.rs` maps captures to lab projects.
 - `src/hostile.rs` handles alien groups, target selection, movement, cover, reactions and attack timing.
 - `src/combat.rs` handles squad selection, shoulder framing, projectile timing, recoil and impacts.
 - `src/main.rs` handles input, camera projection, picking, pathfinding and movement.

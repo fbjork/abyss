@@ -10,3 +10,7 @@ These 1K diffuse, OpenGL normal and packed ambient occlusion, roughness and meta
 ## Title music
 
 *Signal* was generated for ABYSS using OpenAI Sound. The game embeds `signal.pcm` as 32 kHz interleaved stereo, signed 16-bit little-endian PCM.
+
+## Combat audio
+
+The seven source effects were created for ABYSS with OpenAI Sound. The embedded clips in `fx/` use 32 kHz mono signed 16-bit little-endian PCM. The regulator loop is filtered and compressed. Boot and shell impacts are trimmed to their transients. The whisper layer reverses part of the alien death cry. The game layers and pitches these sounds by species.

@@ -84,6 +84,7 @@ impl Game {
         let end = target - dir * (from.distance(target) * 0.5).min(0.53);
         self.squad[self.active].ap -= self.shot_cost();
         self.notice = None;
+        self.sounds.push(Cue::Rifle);
         self.shot = Some(Shot {
             from,
             end,
@@ -96,9 +97,26 @@ impl Game {
             let before = s.elapsed;
             s.elapsed += dt;
             if before < s.flight && s.elapsed >= s.flight {
-                self.aliens[self.lock].hp -= 1
+                let a = &mut self.aliens[self.lock];
+                let bonus = self.tech & Project::Rifle.bit() != 0 && a.hp == a.max_hp;
+                a.hp = a.hp.saturating_sub(1 + bonus as u8);
+                if a.hp == 0 {
+                    a.death = Some(self.time - (s.elapsed - s.flight));
+                    self.sounds.push(Cue::Death(a.kind));
+                }
             }
-            if s.elapsed >= s.flight + 0.44 {
+            let killed = self.aliens[self.lock].hp == 0;
+            let landing = s.flight + hostile::FALL;
+            if killed && before < landing && s.elapsed >= landing {
+                self.sounds.push(Cue::Land);
+            }
+            if s.elapsed
+                >= if killed {
+                    landing + 0.36
+                } else {
+                    s.flight + 0.44
+                }
+            {
                 self.shot = None;
                 self.after_shot();
             }
@@ -121,7 +139,7 @@ impl Game {
                 let d = vec3(m.rand() - 0.5, m.rand(), m.rand() - 0.5);
                 m.bead(p + d * 0.085, 0.009, 0x77ebff)
             }
-        } else {
+        } else if t < 0.44 {
             for _ in 0..68 {
                 let d = vec3(m.rand() - 0.5, m.rand() - 0.4, m.rand() - 0.5).normalize_or_zero();
                 let p = s.end + d * (0.15 + t * (1. + m.rand() * 2.5)) + Vec3::Y * t * t;
@@ -135,6 +153,43 @@ impl Game {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn shell_lands_once_and_stays_on_floor() {
+        for kind in [
+            hostile::Species::Siren,
+            hostile::Species::Knifefin,
+            hostile::Species::Husk,
+            hostile::Species::Warden,
+            hostile::Species::Reaver,
+        ] {
+            let mut g = Game::new();
+            g.aliens[0] = hostile::Alien::new(kind, 3., 1.);
+            g.aliens[0].hp = 1;
+            g.toggle_aim();
+            g.fire();
+            g.update(g.shot.unwrap().flight + 0.01);
+            assert_eq!(g.sounds, [Cue::Rifle, Cue::Death(kind)]);
+            assert_eq!(g.threats(), 0);
+            g.update(hostile::FALL);
+            assert_eq!(g.sounds.last(), Some(&Cue::Land));
+            let shell = |game: &Game| {
+                world::actors(game)
+                    .v
+                    .into_iter()
+                    .filter(|v| v.kind == 5.)
+                    .map(|v| v.p)
+                    .collect::<Vec<_>>()
+            };
+            g.update(0.5);
+            let positions = shell(&g);
+            assert!(positions.len() > 100);
+            let y = positions.iter().map(|p| p.y).fold(f32::MAX, f32::min);
+            assert!(y.abs() < 0.001);
+            g.update(5.);
+            assert_eq!(shell(&g), positions);
+            assert_eq!(g.sounds.len(), 3);
+        }
+    }
     #[test]
     fn all_divers_can_move_and_cannot_stack() {
         for index in 0..4 {

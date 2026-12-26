@@ -238,8 +238,8 @@ pub(super) fn overlay(m: &mut Mesh, g: &Game, vp: Mat4, aspect: f32) {
                     u.rect(x + 41., y + 5., 5., 10., 0xff7956, 1.);
                     u.rect(x + 41., y + 18., 5., 4., 0xff7956, 1.);
                 }
-                for j in 0..a.kind.health() {
-                    let size = 111. / a.kind.health() as f32;
+                for j in 0..a.max_hp {
+                    let size = 111. / a.max_hp as f32;
                     u.rect(
                         x - 54. + size * j as f32,
                         y + 26.,
@@ -292,6 +292,8 @@ pub(super) fn overlay(m: &mut Mesh, g: &Game, vp: Mat4, aspect: f32) {
                 format!("{} KILLED BY {}", name, a.kind.name())
             } else if s.damage == 0 && s.cover {
                 format!("{name}   COVER BLOCKED HIT")
+            } else if s.damage == 0 && s.in_range {
+                format!("{name}   ARMOR BLOCKED HIT")
             } else if s.damage == 0 {
                 format!("{}   CLOSING IN", a.kind.name())
             } else {
@@ -308,7 +310,9 @@ pub(super) fn overlay(m: &mut Mesh, g: &Game, vp: Mat4, aspect: f32) {
                 format!(
                     "{}    {}",
                     a.kind.name(),
-                    if a.reacted {
+                    if a.hp == 0 {
+                        "DOWN"
+                    } else if a.reacted {
                         "REACTION SPENT"
                     } else {
                         "CAN COUNTER"
@@ -386,8 +390,17 @@ pub(super) fn overlay(m: &mut Mesh, g: &Game, vp: Mat4, aspect: f32) {
             }
         }
         u.rect(point.x - 2., point.y - 2., 4., 4., WHITE, 1.);
+        let point = if g.aliens[g.lock].kind.armed() {
+            let crown = vp.project_point3(g.target() + Vec3::Y * 1.25);
+            vec2(
+                point.x,
+                (450. * (1. - crown.y) + 89.).clamp(206., point.y.max(206.)),
+            )
+        } else {
+            point
+        };
         u.rect(point.x - 47., point.y - 126., 94., 15., INK, 0.8);
-        let max_hp = g.aliens[g.lock].kind.health();
+        let max_hp = g.aliens[g.lock].max_hp;
         for i in 0..max_hp {
             u.rect(
                 point.x - 43. + 88. / max_hp as f32 * i as f32,

@@ -2,6 +2,10 @@ mod campaign;
 mod hostile;
 mod motion;
 mod music;
+mod research;
+mod sound;
+use research::Project;
+use sound::Cue;
 mod xeno;
 use campaign::{Campaign, Screen};
 mod combat;
@@ -24,6 +28,7 @@ use winit::{
 use world::*;
 type Cell = (i32, i32);
 struct Game {
+    tech: u8,
     dive: Option<campaign::Dive>,
     yaw: f32,
     zoom: f32,
@@ -35,6 +40,7 @@ struct Game {
     lock: usize,
     strike: Option<hostile::Strike>,
     notice: Option<(hostile::Strike, f32)>,
+    sounds: Vec<Cue>,
     shot: Option<Shot>,
     goal: Cell,
 
@@ -47,6 +53,9 @@ struct Game {
 // Breadth-first search on the square dive area. The northwest and
 // northeast corners are occupied by the station and reef.
 impl Game {
+    fn has(&self, p: Project) -> bool {
+        self.tech & p.bit() != 0
+    }
     fn route(&self) -> VecDeque<Cell> {
         let start = self.squad[self.active].cell;
         let goal = self.goal;
@@ -88,6 +97,7 @@ impl Game {
     }
     fn new() -> Self {
         Self {
+            tech: 0,
             dive: None,
             yaw: 0.,
             zoom: 23.,
@@ -98,6 +108,7 @@ impl Game {
             lock: 0,
             strike: None,
             notice: None,
+            sounds: Vec::new(),
             shot: None,
             squad: std::array::from_fn(|i| Member {
                 gait: motion::Gait::new(DIR[i]),
@@ -260,7 +271,12 @@ impl Game {
         if let Some(&(x, y)) = self.path.front() {
             let delta = tile(x, y) - self.squad[self.active].pos;
             let next = self.path.get(1).map(|&(a, b)| tile(a, b) - tile(x, y));
-            let step = self.squad[self.active].gait.advance(delta, next, dt);
+            let gait = &mut self.squad[self.active].gait;
+            let left = gait.phase < 0.5;
+            let step = gait.advance(delta, next, dt);
+            if left != (gait.phase < 0.5) && gait.weight > 0.1 {
+                self.sounds.push(Cue::Boot(left));
+            }
             if step >= delta.length() {
                 self.squad[self.active].pos = tile(x, y);
                 self.squad[self.active].cell = self.path.pop_front().unwrap();
@@ -305,7 +321,12 @@ impl Game {
         cursor: Vec2,
     ) {
         let aspect = w as f32 / h as f32;
-        let title = menu.is_some_and(|c| matches!(c.screen, Screen::Title | Screen::Confirm));
+        let title = menu.is_some_and(|c| {
+            matches!(
+                c.screen,
+                Screen::Title | Screen::Difficulty | Screen::Confirm
+            )
+        });
         let (vp, eye) = if title {
             let eye = vec3(0., 0., 5.7);
             (
@@ -450,6 +471,10 @@ fn main() {
         return;
     }
     let assault = std::env::args().any(|x| x == "--assault-tour");
+    if std::env::args().any(|x| x == "--sound-tour") {
+        campaign::sound_tour(&inst);
+        return;
+    }
     if assault || std::env::args().any(|x| x == "--campaign-preview") {
         campaign::preview(&inst, assault);
         return;
@@ -556,7 +581,7 @@ fn main() {
     let mut g = pollster::block_on(Gpu::new(&inst, Some(&surface), size.width, size.height));
     g.resize(&surface, size.width, size.height);
     win.request_redraw();
-    let music = music::Music::new();
+    let audio = music::Audio::new();
     let mut last = Instant::now();
     let mut drag = false;
     let mut cursor = Vec2::ZERO;
@@ -628,7 +653,11 @@ fn main() {
                     }
                     WindowEvent::RedrawRequested if size.width > 0 && size.height > 0 => {
                         campaign.tick(&mut game, last.elapsed().as_secs_f32().min(0.1));
-                        music.set(campaign.music_on());
+                        audio.set(
+                            campaign.music_on(),
+                            campaign.screen == Screen::Diving,
+                            &mut game,
+                        );
                         last = Instant::now();
                         match surface.get_current_texture() {
                             Ok(frame) => {

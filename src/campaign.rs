@@ -70,7 +70,9 @@ impl Dive {
 pub enum Screen {
     Title,
     Confirm,
+    Difficulty,
     Chart,
+    Lab,
     Base,
     Diving,
     Paused,
@@ -88,8 +90,26 @@ const MODULES: [(&str, u32, &str); 5] = [
     ("SONAR", 50, "LOCATES THE NINTH BELL"),
     ("REACTOR", 40, "SUPPLIES 3 MORE POWER"),
 ];
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Level {
+    Easy,
+    Normal,
+    Hard,
+}
+impl Level {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Easy => "EASY",
+            Self::Normal => "NORMAL",
+            Self::Hard => "HARD",
+        }
+    }
+}
 #[derive(Clone, Debug, PartialEq)]
 struct Station {
+    recovered: u8,
+    tech: u8,
+    level: Level,
     done: u8,
     alloy: u32,
     rooms: [u8; 9],
@@ -97,6 +117,9 @@ struct Station {
 impl Default for Station {
     fn default() -> Self {
         Self {
+            recovered: 0,
+            tech: 0,
+            level: Level::Normal,
             done: 0,
             alloy: 70,
             rooms: [0, 0, 0, 0, HUB, 0, 0, 0, 0],
@@ -104,6 +127,9 @@ impl Default for Station {
     }
 }
 impl Station {
+    fn available(&self, p: Project) -> bool {
+        self.recovered & p.bit() != 0 && self.tech & p.bit() == 0 && self.alloy >= p.price()
+    }
     fn power(&self) -> i32 {
         2 + 3 * self.rooms.contains(&5) as i32
             - self.rooms.iter().filter(|&&r| (1..=4).contains(&r)).count() as i32
@@ -167,9 +193,18 @@ impl Station {
             None
         }
     }
+    fn air(&self, site: &Site) -> i32 {
+        site.air
+            + (self.tech & Project::Siren.bit() != 0) as i32
+            + self.rooms.contains(&1) as i32
+            + (self.level == Level::Easy) as i32
+    }
     fn encode(&self) -> String {
         format!(
-            "ABYSS1 {} {} {}",
+            "ABYSS3 {} {} {} {} {} {}",
+            self.recovered,
+            self.tech,
+            self.level.name(),
             self.done,
             self.alloy,
             self.rooms
@@ -180,16 +215,50 @@ impl Station {
     }
     fn decode(data: &str) -> Option<Self> {
         let mut parts = data.split_whitespace();
-        if parts.next()? != "ABYSS1" {
-            return None;
-        }
+        let version = parts.next()?;
+        let (recovered, tech): (u8, u8) = if version == "ABYSS3" {
+            (parts.next()?.parse().ok()?, parts.next()?.parse().ok()?)
+        } else {
+            (0, 0)
+        };
+        let level = match version {
+            "ABYSS1" => Level::Normal,
+            "ABYSS2" | "ABYSS3" => match parts.next()? {
+                "EASY" => Level::Easy,
+                "NORMAL" => Level::Normal,
+                "HARD" => Level::Hard,
+                _ => return None,
+            },
+            _ => return None,
+        };
         let done = parts.next()?.parse().ok()?;
         let alloy = parts.next()?.parse().ok()?;
         let mut rooms: [u8; 9] = parts.next()?.as_bytes().try_into().ok()?;
         for r in &mut rooms {
             *r = r.checked_sub(b'0')?;
         }
-        let s = Self { done, alloy, rooms };
+        let mut available = 0;
+        for i in 0..4 {
+            if done & (1u8 << i) != 0 {
+                available |= research::recover(&hostile::wave(i));
+            }
+        }
+        let recovered = if version == "ABYSS3" {
+            recovered
+        } else {
+            available
+        };
+        if recovered & !available != 0 || tech & !recovered != 0 {
+            return None;
+        }
+        let s = Self {
+            recovered,
+            tech,
+            level,
+            done,
+            alloy,
+            rooms,
+        };
         if !matches!(done, 0 | 1 | 3 | 5 | 7 | 15)
             || alloy > 500
             || rooms[4] != HUB
@@ -208,12 +277,15 @@ impl Station {
 enum Action {
     Resume,
     New,
+    Start(Level),
     Chart,
+    Lab,
     Base,
     Title,
     Site(usize),
     Slot(usize),
     Module(u8),
+    Study(Project),
     Deploy,
     Pause,
     Retry,
@@ -230,7 +302,7 @@ pub struct Campaign {
 }
 impl Campaign {
     pub fn music_on(&self) -> bool {
-        matches!(self.screen, Title | Confirm) && !self.muted
+        matches!(self.screen, Title | Difficulty | Confirm) && !self.muted
     }
     pub fn load() -> Self {
         let path = std::env::var_os("HOME")
@@ -285,7 +357,21 @@ impl Campaign {
         }
         *g = Game::new();
         g.turn = 1;
+        g.tech = self.station.tech;
+        if g.has(Project::Warden) {
+            for unit in &mut g.squad {
+                unit.ap += 2;
+            }
+        }
         g.aliens = hostile::wave(self.site);
+        for a in &mut g.aliens {
+            a.hp = match self.station.level {
+                Level::Easy => a.hp - 1,
+                Level::Normal => a.hp,
+                Level::Hard => a.hp + 1,
+            };
+            a.max_hp = a.hp;
+        }
         g.zoom = [23., 25., 24., 27.][self.site];
         g.yaw = [0., -0.48, 0.62, -0.23][self.site];
         g.pitch = [0.48, 0.76, 0.71, 0.88][self.site];
@@ -293,12 +379,8 @@ impl Campaign {
         g.dive = Some(Dive {
             site: self.site,
             found: 0,
-            air: SITES[self.site].air + self.station.rooms.contains(&1) as i32,
-            cost: if self.station.rooms.contains(&2) {
-                3
-            } else {
-                4
-            },
+            air: self.station.air(&SITES[self.site]),
+            cost: 4 - self.station.rooms.contains(&2) as i32 - g.has(Project::Lance) as i32,
         });
         self.screen = Diving;
     }
@@ -314,8 +396,12 @@ impl Campaign {
                 self.screen = Chart;
             }
             A::New if self.screen == Title && (self.started || self.error) => self.screen = Confirm,
-            A::New => {
-                self.station = Station::default();
+            A::New => self.screen = Difficulty,
+            A::Start(level) => {
+                self.station = Station {
+                    level,
+                    ..Station::default()
+                };
                 self.started = true;
                 self.slot = 1;
                 self.site = 0;
@@ -327,6 +413,17 @@ impl Campaign {
                     self.pick_next();
                 }
                 self.screen = Chart;
+            }
+            A::Study(p) if self.screen == Lab && self.station.available(p) => {
+                self.station.alloy -= p.price();
+                self.station.tech |= p.bit();
+                self.save();
+            }
+            A::Lab => {
+                if self.screen == Report {
+                    self.pick_next();
+                }
+                self.screen = Lab;
             }
             A::Base => {
                 if self.screen == Report {
@@ -361,6 +458,7 @@ impl Campaign {
                 if g.living() == 0 && g.strike.is_none() {
                     self.screen = Wiped;
                 } else if g.ready() && g.threats() == 0 && d.complete() {
+                    self.station.recovered |= research::recover(&g.aliens);
                     self.station.alloy += self.reward();
                     self.station.done |= 1 << self.site;
                     self.screen = Report;
@@ -371,7 +469,7 @@ impl Campaign {
                     self.screen = Lost;
                 }
             }
-            Title | Confirm | Chart => g.time += dt,
+            Title | Difficulty | Confirm | Chart => g.time += dt,
             _ => {}
         }
     }
@@ -391,8 +489,29 @@ impl Campaign {
                 }
             }
             (Title, K::KeyN) | (Confirm, K::Enter) => A::New,
-            (Chart | Confirm, K::Escape) => A::Title,
+            (Difficulty, K::Digit1) => A::Start(Level::Easy),
+            (Difficulty, K::Digit2 | K::Enter) => A::Start(Level::Normal),
+            (Difficulty, K::Digit3) => A::Start(Level::Hard),
+            (Chart | Difficulty | Confirm, K::Escape) => A::Title,
             (Chart, K::Enter) => A::Deploy,
+            (Chart | Base | Report, K::KeyL) => A::Lab,
+            (Lab, K::Escape | K::KeyB) => A::Base,
+            (Lab, K::KeyM) => A::Chart,
+            (Lab, key) => {
+                let keys = [
+                    K::Digit1,
+                    K::Digit2,
+                    K::Digit3,
+                    K::Digit4,
+                    K::Digit5,
+                    K::Digit6,
+                    K::Digit7,
+                ];
+                let Some(i) = keys.iter().position(|&k| k == key) else {
+                    return false;
+                };
+                A::Study(research::PROJECTS[i])
+            }
             (Chart | Report, K::KeyB) => A::Base,
             (Chart, K::Tab) => A::Site((self.site + 1) % 4),
             (Base, K::Escape | K::KeyM) | (Report | Lost | Wiped, K::Enter | K::Escape) => A::Chart,
@@ -409,6 +528,53 @@ impl Campaign {
         self.act(a, g);
         false
     }
+}
+
+// Record the same event stream and mixer as the live game at 10 fps.
+pub fn sound_tour(inst: &wgpu::Instance) {
+    let (w, h) = (768, 432);
+    let gpu = pollster::block_on(Gpu::new(inst, None, w, h));
+    let tex = texture(&gpu.device, w, h, gpu.format, wgpu::TextureUsages::COPY_SRC);
+    let view = tex.create_view(&Default::default());
+    fs::create_dir_all("encounter").unwrap();
+    let track = record_encounter(|frame, g| {
+        g.render(&gpu, &view, w, h);
+        gpu.capture(&tex, w, h, &format!("encounter/{frame:03}.png"));
+    });
+    fs::write("encounter/track.f32", bytemuck::cast_slice(&track)).unwrap();
+}
+fn record_encounter(mut render: impl FnMut(usize, &Game)) -> Vec<f32> {
+    let mut c = Campaign::fresh(None);
+    let mut g = Game::new();
+    c.act(Action::Start(Level::Easy), &mut g);
+    c.station = c.station.modify(1, 2).unwrap();
+    c.deploy(&mut g);
+    let mut mixer = sound::Effects::default();
+    let commands = std::sync::Mutex::new(sound::Commands {
+        breathing: true,
+        ..Default::default()
+    });
+    mixer.receive(&commands);
+    let mut track = vec![0f32; 48000 * 2 * 11];
+    for (frame, chunk) in track.chunks_mut(9600).enumerate() {
+        match frame {
+            6 => {
+                g.goal = (-1, 3);
+                g.go();
+            }
+            21 | 53 => g.toggle_aim(),
+            27 | 59 | 75 => g.fire(),
+            _ => {}
+        }
+        for cue in g.sounds.drain(..) {
+            mixer.trigger(cue);
+        }
+        mixer.mix(chunk, 48000, 2);
+        render(frame, &g);
+        c.tick(&mut g, 0.1);
+    }
+    assert!(g.aliens[0].death.is_some() && g.ready());
+    track
 }
 
 pub fn preview(inst: &wgpu::Instance, assault: bool) {
@@ -451,6 +617,8 @@ pub fn preview(inst: &wgpu::Instance, assault: bool) {
     c.act(Action::Title, &mut g);
     shot("title.png", &c, &g);
     c.act(Action::New, &mut g);
+    shot("difficulty.png", &c, &g);
+    c.act(Action::Start(Level::Normal), &mut g);
     shot("chart.png", &c, &g);
     c.act(Action::Base, &mut g);
     c.act(Action::Module(1), &mut g);
@@ -459,6 +627,10 @@ pub fn preview(inst: &wgpu::Instance, assault: bool) {
     c.act(Action::Chart, &mut g);
     c.act(Action::Deploy, &mut g);
     shot("dive.png", &c, &g);
+    g.lock = 2;
+    g.toggle_aim();
+    shot("dive-warden.png", &c, &g);
+    g.toggle_aim();
     c.screen = Paused;
     shot("dive-pause.png", &c, &g);
     c.station.rooms[5] = 4;
@@ -469,6 +641,10 @@ pub fn preview(inst: &wgpu::Instance, assault: bool) {
         shot(&format!("dive-{i}.png"), &c, &g);
         g.toggle_aim();
         shot(&format!("dive-aim-{i}.png"), &c, &g);
+        if i == 1 {
+            g.lock = 2;
+            shot("dive-reaver.png", &c, &g);
+        }
         if i == 3 {
             g.fire();
             c.tick(&mut g, 1.);
@@ -483,6 +659,12 @@ pub fn preview(inst: &wgpu::Instance, assault: bool) {
             shot("assault.png", &c, &g);
         }
     }
+    c.station.recovered = research::recover(&hostile::wave(0));
+    c.station.done = 1;
+    c.station.alloy = 80;
+    c.act(Action::Lab, &mut g);
+    c.act(Action::Study(Project::Warden), &mut g);
+    shot("lab.png", &c, &g);
 }
 
 #[cfg(test)]
@@ -490,6 +672,151 @@ mod tests {
     use super::*;
     fn click(c: &mut Campaign, g: &mut Game, x: f32, y: f32) {
         c.click(g, vec2(x / 800. - 1., 1. - y / 450.), 16. / 9.);
+    }
+    #[test]
+    fn recover_and_research_only_on_success() {
+        let mut c = Campaign::fresh(None);
+        let mut g = Game::new();
+        c.deploy(&mut g);
+        c.key(&mut g, K::Escape);
+        c.key(&mut g, K::KeyM);
+        c.key(&mut g, K::KeyL);
+        c.key(&mut g, K::Digit6);
+        assert_eq!(c.station.tech | c.station.recovered, 0);
+        c.deploy(&mut g);
+        for a in &mut g.aliens {
+            a.hp = 0;
+        }
+        c.tick(&mut g, 0.1);
+        assert_eq!(c.station.recovered, 0);
+        g.dive.as_mut().unwrap().found = 1;
+        c.tick(&mut g, 0.1);
+        assert_eq!(c.screen, Report);
+        assert_eq!(
+            c.station.recovered,
+            Project::Siren.bit()
+                | Project::Fin.bit()
+                | Project::Warden.bit()
+                | Project::Rifle.bit()
+        );
+        c.key(&mut g, K::KeyL);
+        assert_eq!(c.screen, Lab);
+        let before = c.station.alloy;
+        for _ in 0..2 {
+            click(&mut c, &mut g, 1300., 260. + 5. * 82.);
+        }
+        c.key(&mut g, K::Digit4);
+        c.key(&mut g, K::Digit7);
+        assert_eq!(c.station.alloy, before - 40);
+        assert_eq!(c.station.tech, Project::Rifle.bit() | Project::Warden.bit());
+        c.station = Station::decode(&c.station.encode()).unwrap();
+        c.key(&mut g, K::KeyM);
+        c.key(&mut g, K::Enter);
+        assert_eq!(g.squad[0].ap, 14);
+        g.toggle_aim();
+        g.fire();
+        g.update(0.8);
+        assert_eq!(g.aliens[0].hp, 2);
+        g.update(2.);
+        if !g.aim {
+            g.toggle_aim();
+        }
+        g.fire();
+        g.update(1.);
+        assert_eq!(g.aliens[0].hp, 1);
+    }
+    #[test]
+    fn research_upgrades_stack_and_require_funds() {
+        let mut c = Campaign::fresh(None);
+        let mut g = Game::new();
+        c.station.done = 7;
+        c.station.recovered = 127;
+        c.station.rooms[1] = 4;
+        c.station.rooms[3] = 2;
+        c.station.alloy = 0;
+        c.act(Action::Lab, &mut g);
+        c.act(Action::Study(Project::Lance), &mut g);
+        assert_eq!(c.station.tech, 0);
+        c.station.alloy = 125;
+        for p in research::PROJECTS {
+            c.act(Action::Study(p), &mut g);
+        }
+        assert_eq!(c.station.alloy, 0);
+        c.station = Station::decode(&c.station.encode()).unwrap();
+        c.site = 3;
+        c.deploy(&mut g);
+        assert_eq!(g.shot_cost(), 2);
+        assert_eq!(g.dive.unwrap().air, 4);
+        assert_eq!(g.ambusher(g.aliens[2].pos + Vec3::X * 2.5), None);
+        assert_eq!(g.ambusher(g.aliens[2].pos + Vec3::X * 1.9), Some(2));
+        assert!(Station::decode("ABYSS3 0 64 NORMAL 0 70 000060000").is_none());
+    }
+    #[test]
+    fn difficulty_round_trip_and_retry() {
+        let old = Station::decode("ABYSS1 0 70 000060000").unwrap();
+        assert_eq!(old.level, Level::Normal);
+        for (key, level, hp, air) in [
+            (K::Digit1, Level::Easy, 3, 5),
+            (K::Digit2, Level::Normal, 4, 4),
+            (K::Digit3, Level::Hard, 5, 4),
+        ] {
+            let mut c = Campaign::fresh(None);
+            let mut g = Game::new();
+            c.key(&mut g, K::KeyN);
+            assert_eq!(c.screen, Difficulty);
+            c.key(&mut g, key);
+            c.station = Station::decode(&c.station.encode()).unwrap();
+            assert_eq!(c.station.level, level);
+            c.key(&mut g, K::Enter);
+            for _ in 0..2 {
+                assert_eq!(g.dive.unwrap().air, air);
+                assert_eq!(g.aliens[0].hp, hp);
+                assert_eq!(g.aliens[1].max_hp, hp - 2);
+                c.key(&mut g, K::KeyR);
+            }
+        }
+    }
+    #[test]
+    fn cancel_difficulty_preserves_station() {
+        let mut c = Campaign::fresh(None);
+        let mut g = Game::new();
+        c.act(Action::Start(Level::Hard), &mut g);
+        c.station.done = 1;
+        let original = c.station.clone();
+        c.act(Action::Title, &mut g);
+        for key in [K::KeyN, K::Enter, K::Escape] {
+            c.key(&mut g, key);
+        }
+        assert_eq!(c.screen, Title);
+        assert_eq!(original, c.station);
+    }
+    #[test]
+    fn encounter_mix() {
+        let track = record_encounter(|_, _| {});
+        assert!(track.iter().all(|v| v.abs() < 1.));
+    }
+    #[test]
+    fn encounter_cues() {
+        let mut c = Campaign::fresh(None);
+        let mut g = Game::new();
+        c.deploy(&mut g);
+        g.goal = (-1, 3);
+        g.go();
+        for _ in 0..120 {
+            c.tick(&mut g, 1. / 60.);
+        }
+        assert!(g.sounds.iter().any(|cue| matches!(cue, Cue::Boot(_))));
+        g.sounds.clear();
+        g.toggle_aim();
+        g.fire();
+        for _ in 0..180 {
+            c.tick(&mut g, 1. / 60.);
+        }
+        use hostile::Species::Siren;
+        assert_eq!(
+            g.sounds,
+            [Cue::Rifle, Cue::Glide(Siren), Cue::Strike(Siren)]
+        );
     }
     #[test]
     fn title_music_controls() {
@@ -501,6 +828,8 @@ mod tests {
         c.key(&mut g, K::KeyM);
         assert!(c.music_on());
         c.key(&mut g, K::Enter);
+        assert!(c.music_on());
+        c.key(&mut g, K::Enter);
         assert!(!c.music_on());
     }
     #[test]
@@ -509,6 +838,7 @@ mod tests {
             let mut c = Campaign::fresh(None);
             let mut g = Game::new();
             click(&mut c, &mut g, 180., 560.);
+            click(&mut c, &mut g, 225., 430.);
             assert_eq!(c.screen, Chart);
             for i in order {
                 if i == 3 {
@@ -602,6 +932,7 @@ mod tests {
         let mut c = Campaign::fresh(Some(path.clone()));
         let mut g = Game::new();
         c.key(&mut g, K::Enter);
+        c.key(&mut g, K::Enter);
         c.key(&mut g, K::KeyB);
         click(&mut c, &mut g, 1220., 290.);
         let mut c = Campaign::load_from(path.clone());
@@ -670,7 +1001,7 @@ mod tests {
                 position * vec2((1. / ratio).min(1.), ratio.min(1.)),
                 aspect,
             );
-            assert_eq!(c.screen, Chart);
+            assert_eq!(c.screen, Difficulty);
             c = Campaign::fresh(None);
         }
         c.station.alloy = 100;

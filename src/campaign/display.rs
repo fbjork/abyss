@@ -80,7 +80,27 @@ impl Campaign {
                     !self.started,
                 );
             }
-            Chart | Base => {
+            Difficulty => {
+                for (i, level) in [Level::Easy, Level::Normal, Level::Hard]
+                    .into_iter()
+                    .enumerate()
+                {
+                    add(
+                        [114., 271. + i as f32 * 126., 510., 68.],
+                        &format!("{}   {}", i + 1, level.name()),
+                        A::Start(level),
+                        level == Level::Normal,
+                    );
+                }
+                add([114., 701., 194., 56.], "BACK", A::Title, false);
+            }
+            Chart | Base | Lab => {
+                add(
+                    [708., 34., 198., 56.],
+                    "RESEARCH",
+                    A::Lab,
+                    self.screen == Lab,
+                );
                 add(
                     [918., 34., 180., 56.],
                     "MAP",
@@ -94,7 +114,18 @@ impl Campaign {
                     self.screen == Base,
                 );
                 add([1302., 34., 200., 56.], "MENU", A::Title, false);
-                if self.screen == Chart {
+                if self.screen == Lab {
+                    for (i, p) in research::PROJECTS.into_iter().enumerate() {
+                        if self.station.available(p) {
+                            add(
+                                [1190., 238. + i as f32 * 82., 312., 54.],
+                                &format!("STUDY  {} ALLOY", p.price()),
+                                A::Study(p),
+                                false,
+                            );
+                        }
+                    }
+                } else if self.screen == Chart {
                     for (i, s) in SITES.iter().enumerate() {
                         add(
                             [s.pos.0 - 76., s.pos.1 - 46., 152., 110.],
@@ -270,7 +301,7 @@ impl Campaign {
                         _ => {}
                     }
                 }
-                u.label(118., 436., 23., 29., "THE NINTH BELL", CYAN);
+                u.label(118., 436., 23., 29., self.station.level.name(), CYAN);
                 u.label(
                     116.,
                     803.,
@@ -284,21 +315,38 @@ impl Campaign {
                     WHITE,
                 );
             }
-            Base | Chart => {
+            Difficulty => {
+                u.rect(0., 0., 710., 900., DARK, 0.91);
+                u.label(114., 121., 16., 15., "NEW CAMPAIGN", CYAN);
+                u.label(114., 171., 37., 34., "DIFFICULTY", WHITE);
+                for (i, msg) in [
+                    "ALIENS LOSE 1 HP    EXTRA AIR TURN",
+                    "STANDARD HEALTH AND AIR",
+                    "ALIENS GAIN 1 HP    STANDARD AIR",
+                ]
+                .iter()
+                .enumerate()
+                {
+                    u.label(116., 357. + i as f32 * 126., 15., 14., msg, DIM);
+                }
+                u.label(344., 721., 14., 13., "ENTER   NORMAL", CYAN);
+            }
+            Base | Chart | Lab => {
                 u.rect(0., 0., 1600., 900., DARK, 1.);
                 if self.screen == Chart {
                     u.rect(0., 119., 1047., 715., WHITE, 2.);
                     self.chart(u, time, p);
+                } else if self.screen == Lab {
+                    self.lab(u);
                 } else {
                     self.base(u, p);
                 }
                 u.rect(0., 116., 1600., 2., STEEL, 1.);
                 u.label(75., 36., 29., 36., "ABYSS", WHITE);
-                u.label(76., 83., 12., 12., "THE NINTH BELL", CYAN);
+                u.label(76., 83., 12., 12., self.station.level.name(), CYAN);
                 for (i, (name, value)) in [
                     ("ALLOY", self.station.alloy.to_string()),
                     ("FREE POWER", self.station.power().to_string()),
-                    ("SITES", format!("{} OF 4", self.station.done.count_ones())),
                 ]
                 .iter()
                 .enumerate()
@@ -313,7 +361,9 @@ impl Campaign {
                     860.,
                     14.,
                     12.,
-                    if self.screen == Base {
+                    if self.screen == Lab {
+                        "1 TO 7   STUDY     B   BASE     M   MAP"
+                    } else if self.screen == Base {
                         "SELECT A BAY    BUILD OR RECYCLE    M   MAP"
                     } else {
                         "SELECT A SITE    ENTER   DEPLOY    B   BASE"
@@ -360,7 +410,11 @@ impl Campaign {
                         538.,
                         17.,
                         15.,
-                        &format!("{} ALLOY RECOVERED", self.reward()),
+                        &format!(
+                            "{} ALLOY    {} RECOVERIES    L   RESEARCH",
+                            self.reward(),
+                            research::recover(&game.aliens).count_ones()
+                        ),
                         AMBER,
                     );
                 }
@@ -545,16 +599,74 @@ impl Campaign {
                 13.,
                 &format!(
                     "{} TURN{}     {} ALLOY",
-                    s.air + self.station.rooms.contains(&1) as i32,
-                    if s.air == 1 && !self.station.rooms.contains(&1) {
-                        ""
-                    } else {
-                        "S"
-                    },
+                    self.station.air(s),
+                    if self.station.air(s) == 1 { "" } else { "S" },
                     self.reward()
                 ),
                 CYAN,
             );
+        }
+    }
+    fn lab(&self, u: &mut Panel) {
+        u.label(76., 149., 26., 24., "NEREID LAB", WHITE);
+        u.label(
+            414.,
+            157.,
+            15.,
+            14.,
+            "WIN DIVES TO RECOVER SPECIMENS AND WEAPONS",
+            CYAN,
+        );
+        u.label(
+            1190.,
+            157.,
+            15.,
+            14.,
+            &format!("{} OF 7 STUDIED", self.station.tech.count_ones()),
+            AMBER,
+        );
+        for (i, p) in research::PROJECTS.into_iter().enumerate() {
+            let (name, bonus) = p.info();
+            let y = 224. + 82. * i as f32;
+            let unlocked = self.station.recovered & p.bit() != 0;
+            let done = self.station.tech & p.bit() != 0;
+            let ink = if done {
+                CYAN
+            } else if unlocked {
+                WHITE
+            } else {
+                DIM
+            };
+            u.rect(76., y, 1448., 80., BLUE, if unlocked { 0.8 } else { 0.32 });
+            u.rect(76., y, 4., 80., ink, 1.);
+            u.label(102., y + 31., 18., 16., &format!("0{}", i + 1), ink);
+            u.label(
+                181.,
+                y + 15.,
+                12.,
+                11.,
+                if i >= 5 { "WEAPON" } else { "SPECIMEN" },
+                DIM,
+            );
+            u.label(181., y + 41., 18., 16., name, ink);
+            u.label(534., y + 31., 16., 15., bonus, ink);
+            if !self.station.available(p) {
+                let status = if done {
+                    "ACTIVE".to_owned()
+                } else if unlocked {
+                    format!("NEED {} ALLOY", p.price())
+                } else {
+                    "NOT RECOVERED".to_owned()
+                };
+                u.label(
+                    1214.,
+                    y + 31.,
+                    16.,
+                    15.,
+                    &status,
+                    if unlocked && !done { AMBER } else { ink },
+                );
+            }
         }
     }
     fn base(&self, u: &mut Panel, p: Vec2) {

@@ -1,8 +1,5 @@
 // Interleaved signed stereo. No file IO or allocation on the audio thread.
-use std::sync::{
-    atomic::{AtomicBool, Ordering},
-    Arc,
-};
+use std::sync::{Arc, Mutex};
 const TRACK: &[u8] = include_bytes!("../assets/signal.pcm");
 const RATE: u32 = 32000;
 const LENGTH: usize = TRACK.len() / 4;
@@ -63,16 +60,21 @@ type Output = cpal::Stream;
 #[cfg(not(target_os = "macos"))]
 type Output = miniaudio::Device;
 #[cfg(target_os = "macos")]
-fn start(on: Arc<AtomicBool>) -> Option<Output> {
+fn start(on: Arc<Mutex<crate::sound::Commands>>) -> Option<Output> {
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
     let device = cpal::default_host().default_output_device()?;
     let config = device.default_output_config().ok()?.config();
     let (rate, ch) = (config.sample_rate, config.channels as usize);
     let mut mixer = Mixer::default();
+    let mut effects = crate::sound::Effects::default();
     let stream = device
         .build_output_stream(
             config,
-            move |out: &mut [f32], _| mixer.fill(out, rate, ch, on.load(Ordering::Relaxed)),
+            move |out: &mut [f32], _| {
+                effects.receive(&on);
+                mixer.fill(out, rate, ch, effects.music);
+                effects.mix(out, rate, ch);
+            },
             |e| eprintln!("Audio: {e}"),
             None,
         )
@@ -81,7 +83,7 @@ fn start(on: Arc<AtomicBool>) -> Option<Output> {
     Some(stream)
 }
 #[cfg(not(target_os = "macos"))]
-fn start(on: Arc<AtomicBool>) -> Option<Output> {
+fn start(on: Arc<Mutex<crate::sound::Commands>>) -> Option<Output> {
     use miniaudio::*;
     let mut config = DeviceConfig::new(DeviceType::Playback);
     config.playback_mut().set_format(Format::F32);
@@ -89,35 +91,41 @@ fn start(on: Arc<AtomicBool>) -> Option<Output> {
     config.set_sample_rate(RATE);
     let mut stream = Device::new(None, &config).ok()?;
     let mut mixer = Mixer::default();
+    let mut effects = crate::sound::Effects::default();
     stream.set_data_callback(move |_, out, _| {
-        mixer.fill(
-            out.as_samples_mut::<f32>(),
-            RATE,
-            2,
-            on.load(Ordering::Relaxed),
-        )
+        effects.receive(&on);
+        let data = out.as_samples_mut::<f32>();
+        mixer.fill(data, RATE, 2, effects.music);
+        effects.mix(data, RATE, 2);
     });
     stream.start().ok()?;
     Some(stream)
 }
-pub struct Music {
-    on: Arc<AtomicBool>,
-    _stream: Option<Output>,
+pub struct Audio {
+    on: Arc<Mutex<crate::sound::Commands>>,
+    stream: Option<Output>,
 }
-impl Music {
+impl Audio {
     pub fn new() -> Self {
-        let on = Arc::new(AtomicBool::new(true));
+        let on = Arc::new(Mutex::new(crate::sound::Commands {
+            music: true,
+            ..Default::default()
+        }));
         let stream = start(on.clone());
         if stream.is_none() {
             eprintln!("No audio output. Continuing silently.");
         }
-        Self {
-            on,
-            _stream: stream,
-        }
+        Self { on, stream }
     }
-    pub fn set(&self, enabled: bool) {
-        self.on.store(enabled, Ordering::Relaxed);
+    pub fn set(&self, enabled: bool, diving: bool, g: &mut crate::Game) {
+        let mut cmd = self.on.lock().unwrap();
+        cmd.music = enabled;
+        cmd.breathing = diving && g.living() > 0;
+        if self.stream.is_some() && cmd.cues.len() < 32 {
+            cmd.cues.append(&mut g.sounds);
+        } else {
+            g.sounds.clear();
+        }
     }
 }
 pub fn preview() {

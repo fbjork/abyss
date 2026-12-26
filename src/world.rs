@@ -535,10 +535,9 @@ pub(super) fn actors(game: &crate::Game) -> Mesh {
     use crate::hostile::Species::*;
     use crate::xeno::*;
     for (i, a) in game.aliens.iter().enumerate() {
-        if a.hp == 0 {
-            continue;
-        }
-        let hit = i == game.lock && game.impact() > 0.;
+        let first = m.v.len();
+        let t = a.death.unwrap_or(t);
+        let hit = a.hp > 0 && i == game.lock && game.impact() > 0.;
         m.origin = a.center(t)
             + if hit {
                 v(0.25, 0.18, -0.13) * game.impact()
@@ -551,6 +550,40 @@ pub(super) fn actors(game: &crate::Game) -> Mesh {
             Siren => siren(&mut m, t),
             Knifefin => knifefin(&mut m, t),
             Husk => husk(&mut m, t),
+            Warden | Reaver => {
+                let mut stride = Vec3::ZERO;
+                let mut kick = 0.;
+                if let Some(s) = game.strike.filter(|s| s.attacker == i) {
+                    let d = s.to - s.from;
+                    let f = (s.time / crate::hostile::MOVE).min(1.);
+                    let phase = f * f * (3. - 2. * f) * std::f32::consts::TAU * 2.;
+                    let local = Quat::from_rotation_y(-a.yaw) * d.normalize_or_zero();
+                    stride = (local * 0.26 + Vec3::Y * 0.16) * phase.sin() * d.length().min(1.);
+                    kick = recoil(s);
+                }
+                gunner(&mut m, a.kind == Reaver, t, stride, kick);
+            }
+        }
+        if let Some(at) = a.death {
+            let age = (game.time - at).max(0.);
+            let f = (age / crate::hostile::FALL).min(1.);
+            let vertices = &mut m.v[first..];
+            // Roll onto the shell and solve contact against the lowest rotated vertex.
+            let q = Quat::from_rotation_y(a.yaw);
+            let roll =
+                q * Quat::from_rotation_x(1.42 * f) * Quat::from_rotation_z(0.46 * f) * q.inverse();
+            let mut bottom = f32::MAX;
+            for v in vertices.iter_mut() {
+                v.p = roll * (v.p - m.origin);
+                v.n = roll * v.n;
+                v.c *= 1. - 0.76 * f;
+                bottom = bottom.min(v.p.y);
+            }
+            let bounce = ((age - crate::hostile::FALL) / 0.24).clamp(0., 1.);
+            let y = m.origin.y * (1. - f * f) - bottom * f * f + 0.23 * bounce * (1. - bounce);
+            for v in vertices {
+                v.p += vec3(m.origin.x, y, m.origin.z);
+            }
         }
     }
     if let Some(s) = game.strike {
@@ -660,23 +693,38 @@ fn equipment(m: &mut Mesh, d: crate::campaign::Dive, t: f32) {
     m.yaw = 0.;
 }
 
+fn recoil(s: crate::hostile::Strike) -> f32 {
+    if s.time < crate::hostile::MOVE || !s.in_range {
+        return 0.;
+    }
+    0.15 * (-11. * (s.time - crate::hostile::MOVE)).exp()
+}
 fn attack(m: &mut Mesh, g: &crate::Game, s: crate::hostile::Strike) {
     use crate::hostile::*;
     m.origin = Vec3::ZERO;
     m.yaw = 0.;
     m.kind = 8.;
     let a = g.aliens[s.attacker];
-    let from = a.center(g.time);
+    let from = a.center(g.time)
+        + if a.kind.armed() {
+            Quat::from_rotation_y(a.yaw) * crate::xeno::muzzle(a.kind == Species::Reaver, recoil(s))
+        } else {
+            Vec3::ZERO
+        };
     let dest = g.squad[s.victim].pos + Vec3::Y * 1.08;
     let color = a.kind.color();
     let f = ((s.time - MOVE) / (HIT - MOVE)).clamp(0., 1.);
-    if s.damage == 0 && !s.cover {
+    if !s.in_range {
         return;
     }
     if s.time < HIT {
         if s.time < MOVE {
             m.bead(
-                from + (dest - from).normalize_or_zero() * 0.58,
+                if a.kind.armed() {
+                    from
+                } else {
+                    from + (dest - from).normalize_or_zero() * 0.58
+                },
                 0.06 + 0.1 * s.time,
                 color,
             );

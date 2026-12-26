@@ -1,19 +1,26 @@
-// Swimming above the seabed, enemies can cross low barricades. They
-// choose a firing position above the grid, then resolve one attack at a time.
+// Swimmers cross low barricades. Armed walkers check each route for cover.
+// Each alien selects a firing position and resolves one attack at a time.
 use super::*;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Species {
     Siren,
     Knifefin,
     Husk,
+    Warden,
+    Reaver,
 }
 use Species::*;
 impl Species {
+    pub fn armed(self) -> bool {
+        matches!(self, Warden | Reaver)
+    }
     pub fn name(self) -> &'static str {
         match self {
             Siren => "SIREN",
             Knifefin => "KNIFEFIN",
             Husk => "HUSK",
+            Warden => "WARDEN",
+            Reaver => "REAVER",
         }
     }
     pub fn health(self) -> u8 {
@@ -21,6 +28,8 @@ impl Species {
             Siren => HEALTH,
             Knifefin => 2,
             Husk => 3,
+            Warden => 2,
+            Reaver => 3,
         }
     }
     fn speed(self) -> f32 {
@@ -28,6 +37,8 @@ impl Species {
             Siren => 2.8,
             Knifefin => 4.6,
             Husk => 2.2,
+            Warden => 2.4,
+            Reaver => 1.8,
         }
     }
     fn range(self) -> f32 {
@@ -35,6 +46,8 @@ impl Species {
             Siren => 11.5,
             Knifefin => 2.15,
             Husk => 5.,
+            Warden => 9.,
+            Reaver => 7.,
         }
     }
     fn preferred(self) -> f32 {
@@ -42,6 +55,8 @@ impl Species {
             Siren => 4.6,
             Knifefin => 1.48,
             Husk => 3.1,
+            Warden => 5.8,
+            Reaver => 4.,
         }
     }
     pub fn color(self) -> u32 {
@@ -49,6 +64,8 @@ impl Species {
             Siren => 0xff7944,
             Knifefin => 0x6affef,
             Husk => 0xe587ff,
+            Warden => 0x81ff49,
+            Reaver => 0xff3965,
         }
     }
 }
@@ -57,6 +74,8 @@ pub struct Alien {
     pub kind: Species,
     pub pos: Vec3,
     pub hp: u8,
+    pub max_hp: u8,
+    pub death: Option<f32>,
     pub yaw: f32,
     pub reacted: bool,
 }
@@ -70,11 +89,15 @@ impl Alien {
                     Siren => 2.23,
                     Knifefin => 1.85,
                     Husk => 1.35,
+                    Warden => 1.24,
+                    Reaver => 1.24,
                 },
                 z,
             ),
             hp: kind.health(),
-            yaw: -0.94,
+            max_hp: kind.health(),
+            death: None,
+            yaw: if kind.armed() && z > 2. { -1.4 } else { -0.94 },
             reacted: false,
         }
     }
@@ -85,6 +108,8 @@ impl Alien {
                     Siren => 0.18 * t.sin(),
                     Knifefin => 0.14 * (t * 2.).sin(),
                     Husk => 0.06 * (t * 3.).sin(),
+                    Warden => 0.,
+                    Reaver => 0.,
                 }
     }
 }
@@ -92,20 +117,25 @@ pub fn wave(site: usize) -> Vec<Alien> {
     let (x, z) = [(6.88, -3.88), (-1.35, -3.85), (5.63, 1.66), (4.95, -3.55)][site];
     let mut group = vec![Alien::new(Siren, x, z)];
     match site {
-        0 => group.push(Alien::new(Knifefin, 3.6, 2.6)),
-        1 => group.extend([Alien::new(Husk, 4.7, -1.6), Alien::new(Knifefin, 3.8, 3.2)]),
+        0 => group.extend([
+            Alien::new(Knifefin, 3.6, 2.6),
+            Alien::new(Warden, -1.65, -2.6),
+        ]),
+        1 => group.extend([Alien::new(Husk, 4.7, -1.6), Alien::new(Reaver, 3.8, 3.2)]),
         2 => group.extend([
             Alien::new(Knifefin, -2.6, -2.9),
-            Alien::new(Husk, 2.7, -3.5),
+            Alien::new(Warden, 2.7, -3.5),
+            Alien::new(Reaver, -3.8, -1.2),
         ]),
         _ => group.extend([
-            Alien::new(Husk, -2.9, -2.7),
+            Alien::new(Reaver, -2.9, -2.7),
             Alien::new(Knifefin, 4.6, 2.3),
-            Alien::new(Husk, 0.4, -3.2),
+            Alien::new(Warden, 0.4, -3.2),
         ]),
     }
     group
 }
+pub const FALL: f32 = 0.86;
 pub const MOVE: f32 = 0.60;
 pub const HIT: f32 = 1.04;
 const END: f32 = 1.56;
@@ -119,6 +149,7 @@ pub struct Strike {
     pub damage: u8,
     pub counter: bool,
     pub cover: bool,
+    pub in_range: bool,
 }
 impl Game {
     pub fn living(&self) -> usize {
@@ -203,6 +234,25 @@ impl Game {
                 {
                     continue;
                 }
+                if a.kind.armed()
+                    && CRATES
+                        .iter()
+                        .chain(
+                            self.dive
+                                .map_or(&[][..], |d| campaign::SITES[d.site].blocked),
+                        )
+                        .any(|&(x, z)| {
+                            let offset = tile(x, z).xz() - a.pos.xz();
+                            let travel = p.xz() - a.pos.xz();
+                            (offset
+                                - travel
+                                    * (offset.dot(travel) / travel.length_squared()).clamp(0., 1.))
+                            .length()
+                                < 0.86
+                        })
+                {
+                    continue;
+                }
                 let range = p.xz().distance(target.xz());
                 let cover = if a.kind != Knifefin && self.covered(p, target) {
                     1.35
@@ -223,12 +273,23 @@ impl Game {
         let target = self.squad[victim].pos;
         let distance = end.xz().distance(target.xz());
         let cover = distance <= a.kind.range() && a.kind != Knifefin && self.covered(end, target);
-        let power = if a.kind == Knifefin { 3 } else { 2 };
+        let power: u8 = if matches!(a.kind, Knifefin | Reaver) {
+            3
+        } else {
+            2
+        };
         let damage = if distance > a.kind.range() {
             0
         } else {
-            power - counter as u8 - cover as u8
+            power.saturating_sub(
+                counter as u8
+                    + cover as u8 * (1 + self.has(Project::Reaver) as u8)
+                    + (a.kind == Husk && self.has(Project::Husk)) as u8,
+            )
         };
+        if a.pos.distance(end) > 0.01 {
+            self.sounds.push(Cue::Glide(a.kind));
+        }
         self.strike = Some(Strike {
             attacker: index,
             victim,
@@ -238,6 +299,7 @@ impl Game {
             damage,
             counter,
             cover,
+            in_range: distance <= a.kind.range(),
         });
         self.aim = false;
         self.notice = None;
@@ -248,7 +310,10 @@ impl Game {
     // Suspend the route during the attack, then resume only if the diver lives.
     pub fn ambusher(&self, p: Vec3) -> Option<usize> {
         self.aliens.iter().position(|a| {
-            a.hp > 0 && a.kind == Knifefin && !a.reacted && a.pos.xz().distance(p.xz()) <= 3.
+            a.hp > 0
+                && a.kind == Knifefin
+                && !a.reacted
+                && a.pos.xz().distance(p.xz()) <= if self.has(Project::Fin) { 2. } else { 3. }
         })
     }
     pub fn intercept(&mut self) {
@@ -280,8 +345,9 @@ impl Game {
             }
         }
         self.turn += 1;
+        let ap = 12 + 2 * self.has(Project::Warden) as i32;
         for u in &mut self.squad {
-            u.ap = if u.life > 0 { 12 } else { 0 };
+            u.ap = if u.life > 0 { ap } else { 0 };
         }
         for a in &mut self.aliens {
             a.reacted = false;
@@ -300,6 +366,9 @@ impl Game {
         let prev = s.time;
         s.time += dt;
         let a = &mut self.aliens[s.attacker];
+        if prev < MOVE && s.time >= MOVE && s.in_range {
+            self.sounds.push(Cue::Strike(a.kind));
+        }
         let f = (s.time / MOVE).min(1.);
         a.pos = s.from.lerp(s.to, f * f * (3. - 2. * f));
         let unit = &mut self.squad[s.victim];
@@ -345,6 +414,32 @@ mod tests {
         g
     }
     #[test]
+    fn armed_enemies_advance_and_fire_once() {
+        for kind in [Warden, Reaver] {
+            let mut g = battle();
+            g.aliens = vec![Alien::new(kind, -2., -2.)];
+            g.start_strike(0, 0, false);
+            let attack = g.strike.unwrap();
+            assert!(attack.in_range && attack.from != attack.to);
+            g.update(MOVE);
+            assert_eq!(g.sounds, [Cue::Glide(kind), Cue::Strike(kind)]);
+            g.update(HIT);
+            assert_eq!(g.squad[0].life, 4 - attack.damage);
+            assert_eq!(g.sounds.len(), 2);
+        }
+    }
+    #[test]
+    fn armor_stops_a_husk_counter_without_silencing_it() {
+        let mut g = battle();
+        g.aliens = vec![Alien::new(Husk, -2., -1.)];
+        g.tech = Project::Husk.bit();
+        g.start_strike(0, 0, true);
+        assert!(g.strike.unwrap().in_range);
+        g.update(2.);
+        assert_eq!(g.squad[0].life, 4);
+        assert!(g.sounds.contains(&Cue::Strike(Husk)));
+    }
+    #[test]
     fn reaction_moves_then_hits_once_and_locks_controls() {
         let mut g = battle();
         g.active = 3;
@@ -376,7 +471,7 @@ mod tests {
         g.update(1.);
         assert!(g.strike.is_none());
         g.next();
-        for _ in 0..2 {
+        for _ in 0..g.threats() {
             g.update(END + 0.01);
         }
         assert_eq!(g.turn, turn + 1);
@@ -440,6 +535,8 @@ mod tests {
         g.click(center, aspect);
         assert_eq!(g.lock, 1);
         assert!(g.aim);
+        g.key(K::KeyT);
+        assert_eq!(g.lock, 2);
         g.key(K::KeyT);
         assert_eq!(g.lock, 0);
         g.key(K::KeyT);
