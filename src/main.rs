@@ -1,3 +1,5 @@
+mod campaign;
+use campaign::{Campaign, Screen};
 mod combat;
 use combat::*;
 mod diver;
@@ -18,6 +20,7 @@ use winit::{
 use world::*;
 type Cell = (i32, i32);
 struct Game {
+    dive: Option<campaign::Dive>,
     yaw: f32,
     zoom: f32,
     pitch: f32,
@@ -52,6 +55,9 @@ impl Game {
             for next in [(x + 1, y), (x, y - 1), (x - 1, y), (x, y + 1)] {
                 if seen.contains(&next)
                     || CRATES.contains(&next)
+                    || self
+                        .dive
+                        .is_some_and(|d| campaign::SITES[d.site].blocked.contains(&next))
                     || self.squad.iter().any(|unit| unit.cell == next)
                     || ((next.0.abs() > 3 || next.1.abs() > 3)
                         && !matches!(
@@ -72,6 +78,7 @@ impl Game {
     }
     fn new() -> Self {
         Self {
+            dive: None,
             yaw: 0.,
             zoom: 23.,
             pitch: 0.48,
@@ -199,13 +206,45 @@ impl Game {
             let delta = tile(x, y) - self.squad[self.active].pos;
             if delta.length() <= dt * 3. {
                 self.squad[self.active].pos = tile(x, y);
-                self.squad[self.active].cell = self.path.pop_front().unwrap()
+                self.squad[self.active].cell = self.path.pop_front().unwrap();
+                if let Some(d) = &mut self.dive {
+                    for (i, &point) in campaign::SITES[d.site].points.iter().enumerate() {
+                        if point == (x, y) {
+                            d.found |= 1 << i;
+                        }
+                    }
+                }
             } else {
                 self.squad[self.active].pos += delta.normalize() * dt * 3.
             }
         }
     }
+    fn key(&mut self, k: K) {
+        match k {
+            K::Escape if self.aim => self.toggle_aim(),
+            K::Tab => self.cycle(),
+            K::KeyA => self.toggle_aim(),
+            K::KeyF | K::Enter => self.fire(),
+
+            K::KeyH => self.ui = !self.ui,
+            K::Space => self.next(),
+            K::KeyQ if !self.aim => self.yaw -= 0.1,
+            K::KeyE if !self.aim => self.yaw += 0.1,
+            _ => (),
+        }
+    }
     fn render(&self, g: &Gpu, target: &wgpu::TextureView, w: u32, h: u32) {
+        self.draw(g, target, w, h, None, Vec2::ZERO)
+    }
+    fn draw(
+        &self,
+        g: &Gpu,
+        target: &wgpu::TextureView,
+        w: u32,
+        h: u32,
+        menu: Option<&Campaign>,
+        cursor: Vec2,
+    ) {
         let (vp, eye) = self.camera(w as f32 / h as f32);
         let sun = Mat4::orthographic_rh(-16., 16., -16., 16., 0.1, 70.)
             * Mat4::look_at_rh(vec3(0.36, 1., -0.47) * 30., Vec3::ZERO, Vec3::Y);
@@ -226,13 +265,26 @@ impl Game {
                 data.extend(if dir { d } else { l }.extend(0.).to_array())
             }
         }
-        data.extend(self.squad[self.active].pos.extend(1.).to_array());
+        data.extend(
+            self.squad[self.active]
+                .pos
+                .extend(self.dive.map_or(0., |d| d.site as f32))
+                .to_array(),
+        );
         data.extend([
             self.goal.0 as f32,
             self.goal.1 as f32,
             self.kick(),
             self.impact(),
         ]);
+        let aspect = w as f32 / h as f32;
+        if let Some(c) = menu {
+            if matches!(c.screen, Screen::Base | Screen::Chart) {
+                let mut m = mesh::Mesh::default();
+                c.overlay(&mut m, cursor, aspect, self.time);
+                return g.draw_ui(target, &data, &m);
+            }
+        }
         let mut m = actors(self);
         self.effects(&mut m);
         let n = m.i.len() as u32;
@@ -240,7 +292,9 @@ impl Game {
             m.kind = 9.;
             m.block(eye, Vec3::new(42., 22., 42.), 0xffffff);
         }
-        if self.ui {
+        if let Some(c) = menu {
+            c.overlay(&mut m, cursor, aspect, self.time);
+        } else if self.ui {
             hud::overlay(&mut m, self, vp, w as f32 / h as f32)
         }
         g.draw(target, &data, &m, n)
@@ -256,6 +310,10 @@ fn main() {
         ..Default::default()
     });
     let mut game = Game::new();
+    if std::env::args().any(|x| x == "--campaign-preview") {
+        campaign::preview(&inst);
+        return;
+    }
     let combat_tour = std::env::args().any(|x| x == "--combat-tour");
     let aim_capture = std::env::args().any(|x| x == "--aim");
     let previews = std::env::args().any(|x| x == "--aim-preview");
@@ -342,10 +400,13 @@ fn main() {
         }
         return;
     }
+    let mut campaign = Campaign::load();
+    game.aim = true;
+    game.ui = false;
     let events = EventLoop::new().unwrap();
     let win = std::sync::Arc::new(
         WindowBuilder::new()
-            .with_title("ABYSS   /   Relay 07")
+            .with_title("ABYSS   /   The Ninth Bell")
             .with_inner_size(winit::dpi::LogicalSize::new(1280, 720))
             .build(&events)
             .unwrap(),
@@ -375,22 +436,14 @@ fn main() {
                             if event.repeat && !matches!(k, K::KeyQ | K::KeyE) {
                                 return;
                             }
-                            match k {
-                                K::Escape if game.aim => game.toggle_aim(),
-                                K::Tab => game.cycle(),
-                                K::KeyA => game.toggle_aim(),
-                                K::KeyF | K::Enter => game.fire(),
-                                K::Escape => el.exit(),
-                                K::KeyR => game = Game::new(),
-                                K::KeyH => game.ui = !game.ui,
-                                K::Space => game.next(),
-                                K::KeyQ if !game.aim => game.yaw -= 0.1,
-                                K::KeyE if !game.aim => game.yaw += 0.1,
-                                _ => (),
+                            if campaign.key(&mut game, k) {
+                                el.exit();
                             }
                         }
                     }
-                    WindowEvent::MouseWheel { delta, .. } if !game.aim => {
+                    WindowEvent::MouseWheel { delta, .. }
+                        if campaign.screen == Screen::Diving && !game.aim =>
+                    {
                         let z = match delta {
                             MouseScrollDelta::LineDelta(_, y) => y,
                             MouseScrollDelta::PixelDelta(p) => p.y as f32 * 0.03,
@@ -408,7 +461,11 @@ fn main() {
                         ..
                     } => {
                         if size.width > 0 && size.height > 0 {
-                            game.click(cursor, size.width as f32 / size.height as f32);
+                            campaign.click(
+                                &mut game,
+                                cursor,
+                                size.width as f32 / size.height as f32,
+                            );
                         }
                     }
                     WindowEvent::CursorMoved { position, .. } => {
@@ -416,6 +473,10 @@ fn main() {
                             2. * position.x as f32 / size.width as f32 - 1.,
                             1. - 2. * position.y as f32 / size.height as f32,
                         );
+                        if campaign.screen != Screen::Diving {
+                            cursor = uv;
+                            return;
+                        }
                         if drag && !game.aim {
                             game.yaw += (cursor.x - uv.x) * 2.;
                             game.pitch = (game.pitch + uv.y - cursor.y).clamp(0.24, 1.31)
@@ -425,15 +486,17 @@ fn main() {
                         cursor = uv
                     }
                     WindowEvent::RedrawRequested if size.width > 0 && size.height > 0 => {
-                        game.update(last.elapsed().as_secs_f32().min(0.1));
+                        campaign.tick(&mut game, last.elapsed().as_secs_f32().min(0.1));
                         last = Instant::now();
                         match surface.get_current_texture() {
                             Ok(frame) => {
-                                game.render(
+                                game.draw(
                                     &g,
                                     &frame.texture.create_view(&Default::default()),
                                     g.size().0,
                                     g.size().1,
+                                    (campaign.screen != Screen::Diving).then_some(&campaign),
+                                    cursor,
                                 );
                                 frame.present()
                             }

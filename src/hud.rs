@@ -4,15 +4,15 @@ const WHITE: u32 = 0xecf8fc;
 const AQUA: u32 = 0x4effff;
 const GOLD: u32 = 0xffbc4a;
 const INK: u32 = 0x031522;
-struct Panel<'a> {
-    m: &'a mut Mesh,
-    w: f32,
+pub(crate) struct Panel<'a> {
+    pub m: &'a mut Mesh,
+    pub w: f32,
 }
 impl Panel<'_> {
-    fn pos(&self, p: Vec2) -> Vec3 {
+    pub fn pos(&self, p: Vec2) -> Vec3 {
         vec3(p.x * 2. / self.w - 1., 1. - p.y / 450., 0.)
     }
-    fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, c: u32, alpha: f32) {
+    pub fn rect(&mut self, x: f32, y: f32, w: f32, h: f32, c: u32, alpha: f32) {
         self.m.kind = 10. + alpha;
         self.m.quad(
             self.pos(vec2(x + w * 0.5, y + h * 0.5)),
@@ -21,7 +21,7 @@ impl Panel<'_> {
             c,
         )
     }
-    fn line(&mut self, a: Vec2, b: Vec2, s: f32, c: u32) {
+    pub fn line(&mut self, a: Vec2, b: Vec2, s: f32, c: u32) {
         let d = (b - a).normalize_or_zero();
         if d == Vec2::ZERO {
             return;
@@ -35,7 +35,7 @@ impl Panel<'_> {
             c,
         )
     }
-    fn label(&mut self, x: f32, y: f32, h: f32, space: f32, text: &str, c: u32) {
+    pub fn label(&mut self, x: f32, y: f32, h: f32, space: f32, text: &str, c: u32) {
         for (i, ch) in text.chars().enumerate() {
             // Stroke paths on a three by five point lattice.
             let paths = match ch {
@@ -48,6 +48,9 @@ impl Panel<'_> {
                 'G' => "20ce87",
                 'H' => "0c 2e 68",
                 'I' => "02 1d ce",
+                'J' => "02ebdc9",
+                '.' => "de",
+                '-' => "68",
                 'K' => "0c 26e",
                 'L' => "0ce",
                 'M' => "c072e",
@@ -147,7 +150,8 @@ pub(super) fn overlay(m: &mut Mesh, g: &Game, vp: Mat4, aspect: f32) {
     }
     u.label(94., 21., 24., 36., "ABYSS", WHITE);
     u.rect(26., 82., 4., 15., AQUA, 1.);
-    u.label(43., 82., 14., 16., "RELAY 07", WHITE);
+    let site = &campaign::SITES[g.dive.map_or(0, |d| d.site)];
+    u.label(43., 82., 14., 16., site.name, WHITE);
     u.rect(27., 111., 7., 7., GOLD, 1.);
     u.label(
         44.,
@@ -157,12 +161,12 @@ pub(super) fn overlay(m: &mut Mesh, g: &Game, vp: Mat4, aspect: f32) {
         if g.hp == 0 {
             "AREA CLEAR"
         } else {
-            "CLEAR RELAY"
+            "CLEAR TARGET"
         },
         0xcee4ec,
     );
     u.rect(w - 239., 0., 239., 63., INK, 0.74);
-    u.label(w - 214., 24., 16., 14., "86 M", WHITE);
+    u.label(w - 214., 24., 14., 12., &format!("{} M", site.depth), WHITE);
     u.rect(w - 142., 20., 1., 24., AQUA, 0.6);
     u.label(
         w - 119.,
@@ -172,17 +176,62 @@ pub(super) fn overlay(m: &mut Mesh, g: &Game, vp: Mat4, aspect: f32) {
         &format!("TURN {:02}", g.turn),
         WHITE,
     );
+    if let Some(d) = g.dive {
+        let n = d.found.count_ones();
+        let air = d.air - g.turn + 1;
+        u.rect(0., 136., 288., 90., INK, 0.84);
+        u.label(
+            26.,
+            147.,
+            13.,
+            11.,
+            &format!("NODES  {} OF {}", n, site.points.len()),
+            AQUA,
+        );
+        u.label(
+            26.,
+            175.,
+            12.,
+            10.,
+            &format!("AIR  {} TURN{} LEFT", air, if air == 1 { "" } else { "S" }),
+            if air <= 1 { GOLD } else { WHITE },
+        );
+        u.label(26., 202., 11., 10., "ESC   PAUSE", WHITE);
+        if !g.aim {
+            for (i, &(x, y)) in site.points.iter().enumerate() {
+                if d.found & (1 << i) != 0 {
+                    continue;
+                }
+                let q = vp.project_point3(tile(x, y));
+                let center = vec2((1. + q.x) * w * 0.5, (1. - q.y) * 450.);
+                let r = 20. + (g.time * 3.).sin() * 3.;
+                let mut p = center + Vec2::Y * r;
+                for delta in [-Vec2::X, -Vec2::Y, Vec2::X, Vec2::Y] {
+                    u.line(p, center + delta * r, 3., GOLD);
+                    p = center + delta * r;
+                }
+                u.rect(center.x - 4., center.y - 4., 8., 8., GOLD, 1.);
+            }
+            let hint = if !d.complete() {
+                "MOVE TO GOLD DIAMONDS"
+            } else {
+                "A   AIM     F   FIRE"
+            };
+            u.rect(w * 0.5 - 174., 30., 348., 46., INK, 0.85);
+            u.label(w * 0.5 - 145., 46., 14., 13., hint, GOLD);
+        }
+    }
     u.rect(20., 799., 334., 80., INK, 0.86);
     u.rect(20., 799., 4., 80., AQUA, 1.);
     u.label(46., 817., 16., 18., NAMES[g.active], WHITE);
-    u.label(46., 853., 10., 11., "HP", WHITE);
+    u.label(46., 853., 10., 11., "AP", WHITE);
     for j in 0..6 {
         u.rect(
             82. + j as f32 * 23.,
             851.,
             19.,
             12.,
-            if j < 4 { AQUA } else { 0x41606b },
+            if j * 2 < member.ap { AQUA } else { 0x41606b },
             1.,
         )
     }
@@ -227,7 +276,7 @@ pub(super) fn overlay(m: &mut Mesh, g: &Game, vp: Mat4, aspect: f32) {
             color,
         );
     }
-    if g.hp == 0 {
+    if g.hp == 0 && g.dive.is_none() {
         u.rect(w * 0.5 - 151., 38., 302., 44., INK, 0.86);
         u.label(w * 0.5 - 126., 53., 13., 13., "TARGET DOWN   R RESET", AQUA);
     }
@@ -236,7 +285,7 @@ pub(super) fn overlay(m: &mut Mesh, g: &Game, vp: Mat4, aspect: f32) {
         u.rect(x, 818., 184., 56., INK, 0.88);
         u.rect(x, 818., 184., 2., AQUA, 1.);
         u.label(x + 21., 840., 13., 12., "TAB   NEXT", WHITE);
-        let enabled = g.ready() && g.hp > 0 && (!g.aim || member.ap >= COST);
+        let enabled = g.ready() && g.hp > 0 && (!g.aim || member.ap >= g.shot_cost());
         let color = if enabled { GOLD } else { 0x95a4ab };
         u.rect(x + 192., 818., 192., 56., INK, 0.88);
         u.rect(x + 192., 818., 192., 2., color, 1.);
@@ -246,10 +295,14 @@ pub(super) fn overlay(m: &mut Mesh, g: &Game, vp: Mat4, aspect: f32) {
             "A   AIM"
         } else if g.shot.is_some() {
             "FIRING"
-        } else if member.ap < COST {
+        } else if member.ap < g.shot_cost() {
             "LOW AP"
         } else {
-            "F  FIRE  4 AP"
+            if g.shot_cost() == 3 {
+                "F  FIRE  3 AP"
+            } else {
+                "F  FIRE  4 AP"
+            }
         };
         u.label(x + 213., 840., 13., 12., action, color);
         if g.aim {

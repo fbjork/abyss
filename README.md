@@ -1,10 +1,8 @@
-# ABYSS · Relay 07
+# ABYSS · The Ninth Bell
 
-A Rust 3D graphics demo of a dive team approaching a flooded station. All geometry is procedural. The reference image and the included screenshots are never loaded by the renderer.
+Vega hears a familiar lullaby on a flooded relay. Lead four divers through a short rescue campaign, follow two leads in either order and use recovered alloy to expand Nereid Base. The game uses Rust and wgpu with Metal on macOS.
 
-![Relay 07 tactical view](relay.png)
-
-![Over-the-shoulder aim](aim.png)
+![Start screen](title.png)
 
 ## Run on macOS
 
@@ -16,7 +14,38 @@ cargo run --locked --release
 
 The first build downloads dependencies. The program prints adapter details to Terminal. The macOS build requests only Metal through wgpu. WGSL shaders translate to Metal Shading Language at runtime. The compiled executable is `target/release/abyss` and needs no external asset files.
 
+## Campaign
+
+Choose **New Campaign** or press Enter. Select Relay 07 on the trench chart, read Vega’s message and deploy. The map unlocks Keel Wreck and Glass Vents after the first dive. Recover both leads and build sonar to find the last site. Select any completed site to reread its crew log.
+
+![Trench chart](chart.png)
+
+At Nereid Base, click an empty bay sharing an edge with a connected room, then select a module. You start with 70 alloy and two free power. Each module is unique and uses one power except the reactor. Click an installed room to recycle it for a full refund. The remaining base must stay connected and powered.
+
+| Module | Alloy | Effect |
+| --- | ---: | --- |
+| Air plant | 35 | One extra turn per dive |
+| Armory | 45 | Harpoons cost 3 AP instead of 4 |
+| Salvage bay | 30 | Each remaining win pays 65 alloy instead of 45 |
+| Sonar | 50 | Reveals the final site after both leads |
+| Reactor | 40 | Adds three power |
+
+![Base construction](base.png)
+
+The game saves a single checkpoint in `~/.abyss-campaign` when you start a campaign, change the base or finish a mission. Continue restores the base and completed missions. Closing the game during a dive discards that dive. New Campaign asks before replacing a checkpoint.
+
+## Diving
+
+Move onto every gold diamond and defeat the guardian before your air runs out. Walking through a marker counts. Air is shared across the squad and measured in turns. Switch divers to spend everyone's AP before ending a turn. The last dive has one turn of air without the air plant. Losing or aborting costs no alloy.
+
+![Tactical camera](relay.png)
+
 | Input | Action |
+| --- | --- |
+| Enter on title | Continue or start |
+| Tab / Enter on map | Select the next site / deploy |
+| B on map / M at base | Open base / return to map |
+| Esc on map / title | Return to title / quit |
 | --- | --- |
 | Right drag | Orbit and tilt |
 | Q / E | Rotate |
@@ -26,19 +55,22 @@ The first build downloads dependencies. The program prints adapter details to Te
 | Tab or Next | Cycle Vega → Reef → Lin → Sato in either view |
 | A or Esc while aiming | Return to the tactical camera |
 | Hover, then left click a reachable tile | Preview a route, then move the selected diver |
-| Space or End Turn | Restore all four divers to 12 action points |
+| Space or End Turn | Spend one turn of air and restore AP |
 | H | Toggle the overlay and movement controls |
-| R | Reset the scene and camera |
-| Esc in tactical view | Quit |
+| R | Restart the current dive |
+| Esc in tactical view | Pause, resume or abort to map |
 
 Each diver has 12 AP per turn. Walking costs 1 AP per tile and shooting costs 4 AP. The central seven-by-seven movement area has blocked cells and entry paths for the three supporting divers. A red preview exceeds the current diver’s AP. Wait until a move or shot finishes before changing divers.
 
-The reticle tracks the alien automatically. Four hits clear the encounter. Try firing three shots as Vega, then press Tab and fire as Reef. Damage is applied when the harpoon arrives. This demo uses guaranteed hits, with no cover checks, friendly fire, enemy attacks or campaign progression. Press R to replay.
+![Shoulder camera](aim.png)
+
+The reticle tracks the alien automatically. Four hits defeat the guardian. Try firing three shots as Vega, then press Tab and fire as Reef. Damage is applied when the harpoon arrives. The four missions share the station and reef environment. Obstacle layouts, guardian positions, objectives, lighting and air budgets vary. Shots are guaranteed hits. There are no cover checks, friendly fire or enemy attacks.
 
 ## Reproduce the preview
 
 ```sh
 cargo test --locked
+cargo run --locked --release -- --campaign-preview
 cargo run --locked --release -- --capture
 cargo run --locked --release -- --aim
 cargo run --locked --release -- --aim-preview
@@ -47,7 +79,7 @@ cargo run --locked --release -- --retina
 cargo run --locked --release -- --tour
 ```
 
-Use `--aim` to write aim.png, or `--aim-preview` for all four shoulder cameras. The `--combat-tour` option renders a 84-frame encounter. To encode it at 12 fps, run
+The campaign preview writes title.png, chart.png, base.png and dive*.png without touching your checkpoint. The standalone capture modes bypass the campaign for the original combat demo. Use `--aim` to write aim.png, or `--aim-preview` for all four shoulder cameras. The `--combat-tour` option renders an 84-frame encounter. To encode it at 12 fps, run
 
 ```sh
 ffmpeg -framerate 12 -i combat/%03d.png -c:v libx264 -crf 16 -pix_fmt yuv420p -movflags +faststart combat.mp4
@@ -63,6 +95,7 @@ These modes use the same scene, renderer and shaders as the window. They advance
 
 ## Implementation and verification
 
+- `src/campaign.rs` manages checkpoints, progression, room placement and mission outcomes. `src/campaign/display.rs` draws menus and handles their hit targets.
 - `src/combat.rs` handles squad selection, shoulder framing, projectile timing, recoil and impacts.
 - `src/main.rs` handles input, camera projection, picking, pathfinding and movement.
 - `src/mesh.rs` and `src/world.rs` build the static reef and station and animate the divers, tentacles, particles and fish.

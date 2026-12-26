@@ -52,7 +52,22 @@ fn daylight(p:vec3f)->f32{
  return vis;
 }
 fn luminance(c:vec3f)->f32{return dot(c,vec3f(.26,.63,.11));}
-@fragment fn ui(o:Out)->@location(0) vec4f{return vec4f(pow(o.c,vec3f(2.2)),o.k-10.);}
+@fragment fn ui(o:Out)->@location(0) vec4f{
+ // Bathymetry for the operations chart, in local panel coordinates.
+ let coords=o.pos.xy/f.info.xy;
+ let p=(coords-.5)*f.info.xy/min(f.info.x/1.77778,f.info.y);
+ let q=p*4.;
+ let ridge=abs(q.x+.9-.41*sin(q.y*2.6)-.38*noise(q*2.1));
+ let z=.46*noise(q)+.24*noise(q*2.)+.13*noise(q*5.)+.056*noise(q*11.)+.02*noise(q*24.)+.21*min(ridge,1.);
+ let levels=z*31.;
+ let aa=max(.035,fwidth(levels));
+ let contour=1.-smoothstep(.013,.013+aa,abs(fract(levels)-.5));
+ if o.k>11.5{
+    let gridline=1.-smoothstep(.0,.014,min(abs(fract(p.x*10.)-.5),abs(fract(p.y*10.)-.5)));
+    let chart=mix(vec3f(.003,.014,.033),vec3f(.015,.14,.163),smoothstep(.24,.92,z));
+    return vec4f(chart+vec3f(.025,.108,.116)*(contour+.27*gridline),1.);
+ }
+ return vec4f(pow(o.c,vec3f(2.2)),o.k-10.);}
 @fragment fn fs(o:Out)->@location(0) vec4f{
  let p=o.p;
  let footprint=max(length(dpdx(p)),length(dpdy(p)));
@@ -294,6 +309,10 @@ fn luminance(c:vec3f)->f32{return dot(c,vec3f(.26,.63,.11));}
  }
  if o.k>7.5 {col=o.c*1.55;}
  if squid {col+=f.goal.w*vec3f(1.,.4,.18);}
+ // Distinct water conditions around the wreck, hot vents and deep shelter.
+ if f.start.w==1. {col*=vec3f(.73,.88,1.08);}
+ if f.start.w==2. {col*=vec3f(1.13,1.,.79);}
+ if f.start.w==3. {col*=vec3f(.85,.69,.94);}
  let screen=o.pos.xy/f.info.xy-.5;
  col*=1.-.61*dot(screen,screen);
  return vec4f(pow(max(col,vec3f(0.)),vec3f(2.2)),1./o.pos.w);

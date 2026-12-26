@@ -18,7 +18,9 @@ pub struct Shot {
 }
 impl Game {
     pub fn target(&self) -> Vec3 {
-        vec3(6.88, 2.23 + 0.18 * self.time.sin(), -3.88)
+        let (x, z) = [(6.88, -3.88), (-1.35, -3.85), (5.63, 1.66), (4.95, -3.55)]
+            [self.dive.map_or(0, |d| d.site)];
+        vec3(x, 2.23 + 0.18 * self.time.sin(), z)
     }
     pub fn ready(&self) -> bool {
         self.path.is_empty() && self.shot.is_none()
@@ -54,24 +56,29 @@ impl Game {
         let forward = (aim - head).normalize();
         let right = forward.cross(Vec3::Y).normalize();
         let eye = head + right * 0.973 - forward * 1.29 + Vec3::Y * 0.065;
-        let center = (aim - eye).normalize() - right * (0.124 * aspect.min(1.8))
+        // Widen the lens at close range to keep the guardian and the rifle in frame.
+        let near = ((8. - head.distance(aim)) / 5.).clamp(0., 1.);
+        let center = (aim - eye).normalize() - right * ((0.124 - 0.023 * near) * aspect.min(1.8))
             + Vec3::Y * (0.052 * self.kick() - 0.027);
         (
-            Mat4::perspective_rh(0.564, aspect, 0.42, 95.)
+            Mat4::perspective_rh(0.564 + 0.24 * near, aspect, 0.42, 95.)
                 * Mat4::look_to_rh(eye, center.normalize(), Vec3::Y),
             eye,
         )
     }
+    pub fn shot_cost(&self) -> i32 {
+        self.dive.map_or(COST, |d| d.cost)
+    }
     pub fn fire(&mut self) {
         let unit = self.squad[self.active];
-        if !self.aim || !self.ready() || self.hp == 0 || unit.ap < COST {
+        if !self.aim || !self.ready() || self.hp == 0 || unit.ap < self.shot_cost() {
             return;
         }
         let target = self.target();
         let from = diver::muzzle(unit.pos, self.active, self.time, target);
         let dir = (target - from).normalize();
         let end = target - dir * 0.53;
-        self.squad[self.active].ap -= COST;
+        self.squad[self.active].ap -= self.shot_cost();
         self.shot = Some(Shot {
             from,
             end,

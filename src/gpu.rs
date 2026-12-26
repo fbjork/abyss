@@ -414,6 +414,33 @@ impl Gpu {
     pub fn size(&self) -> (u32, u32) {
         self.scene.size
     }
+    pub fn draw_ui(&self, target: &TextureView, frame: &[f32], m: &Mesh) {
+        self.queue
+            .write_buffer(&self.uniform, 0, bytemuck::cast_slice(frame));
+        self.queue
+            .write_buffer(&self.dynamic.v, 0, bytemuck::cast_slice(&m.v));
+        self.queue
+            .write_buffer(&self.dynamic.i, 0, bytemuck::cast_slice(&m.i));
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        {
+            let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
+                label: Some("Operations"),
+                color_attachments: &[Some(RenderPassColorAttachment {
+                    view: target,
+                    resolve_target: None,
+                    ops: Operations {
+                        load: LoadOp::Clear(Color::BLACK),
+                        store: StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            pass.set_pipeline(&self.overlay);
+            pass.set_bind_group(0, &self.globals, &[]);
+            self.dynamic.draw(&mut pass, m.i.len() as u32);
+        }
+        self.queue.submit([enc.finish()]);
+    }
     pub fn draw(&self, target: &TextureView, frame: &[f32], m: &Mesh, opaque: u32) {
         let mut enc = self.device.create_command_encoder(&Default::default());
         self.queue

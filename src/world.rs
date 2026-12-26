@@ -479,6 +479,9 @@ pub(super) fn actors(game: &crate::Game) -> Mesh {
         i: Vec::with_capacity(780000),
         ..Default::default()
     };
+    if let Some(d) = game.dive {
+        equipment(&mut m, d, t);
+    }
     for (i, p) in positions.into_iter().enumerate() {
         m.origin = p;
         let (yaw, elevation) = if game.aim && game.active == i {
@@ -669,4 +672,58 @@ fn cuttlefish(m: &mut Mesh, t: f32) {
             }
         }
     }
+}
+
+// Each obstacle occupies one cell in the same rotated grid used by pathfinding.
+fn equipment(m: &mut Mesh, d: crate::campaign::Dive, t: f32) {
+    let site = &crate::campaign::SITES[d.site];
+    m.yaw = -0.6435;
+    for &(x, z) in site.blocked {
+        m.origin = tile(x, z);
+        m.kind = 3.;
+        match d.site {
+            1 => {
+                m.block(v(0., 0.37, 0.), v(0.47, 0.38, 0.41), RUST);
+                for s in [-1., 1.] {
+                    m.block(v(0.36 * s, 0.42, 0.), v(0.045, 0.42, 0.44), STEEL);
+                    let a = v(0., 0.81, 0.21 * s);
+                    m.tube(a - Vec3::X * 0.48, a + Vec3::X * 0.48, 0.083, DARK);
+                }
+            }
+            2 => {
+                for j in 0..6 {
+                    let a = j as f32 * 2.4;
+                    let root = v(a.sin(), 0., a.cos()) * 0.29;
+                    let tip = root + Vec3::Y * (0.64 + 0.35 * a.cos());
+                    m.kind = 2.;
+                    m.pipe(root, tip, 0.21, 0.094, STEEL, 8);
+                    m.kind = 3.;
+                    m.tube(tip, tip + Vec3::Y * 0.02, 0.078, LAMP);
+                    m.kind = 8.4;
+                    let y = (t * 0.53 + a).fract();
+                    m.bead(tip + v(0.06 * (t + a).sin(), y, 0.), 0.031, BLUE);
+                }
+            }
+            _ => {
+                let a = Vec3::Y;
+                m.pipe(Vec3::ZERO, a, 0.45, 0.33, DARK, 20);
+                for h in [0.18, 0.33, 0.48, 0.63, 0.78, 0.93] {
+                    m.pipe(a * h, a * (h + 0.055), 0.45, 0.45, STEEL, 24);
+                }
+                m.pipe(a, a * 1.04, 0.27, 0.28, BLUE, 20);
+            }
+        }
+    }
+    for (i, &(x, z)) in site.points.iter().enumerate() {
+        if d.found & (1 << i) != 0 {
+            continue;
+        }
+        m.origin = tile(x, z);
+        m.kind = 3.;
+        m.pipe(Vec3::ZERO, Vec3::Y * 0.09, 0.32, 0.29, DARK, 16);
+        m.pipe(Vec3::Y * 0.09, Vec3::Y * 0.13, 0.22, 0.22, LAMP, 16);
+    }
+    m.kind = 0.;
+    m.origin = Vec3::ZERO;
+    m.yaw = 0.;
 }
