@@ -1,6 +1,9 @@
 use crate::mesh::*;
 use wgpu::{util::DeviceExt, *};
+const HDR: TextureFormat = TextureFormat::Rgba16Float;
 pub struct Gpu {
+    finish: RenderPipeline,
+    overlay: RenderPipeline,
     pub device: Device,
     queue: Queue,
     pipeline: RenderPipeline,
@@ -81,10 +84,12 @@ struct SceneTargets {
     size: (u32, u32),
     samples: u32,
     color: Option<TextureView>,
+    hdr: TextureView,
+    source: BindGroup,
     depth: TextureView,
 }
 impl SceneTargets {
-    fn new(d: &Device, w: u32, h: u32, format: TextureFormat, samples: u32) -> Self {
+    fn new(d: &Device, w: u32, h: u32, finish: &RenderPipeline, samples: u32) -> Self {
         let size = drawable(w, h, d.limits().max_texture_dimension_2d);
         let attachment = |format| {
             d.create_texture(&TextureDescriptor {
@@ -103,10 +108,33 @@ impl SceneTargets {
             })
             .create_view(&Default::default())
         };
+        let hdr = texture(d, size.0, size.1, HDR, TextureUsages::TEXTURE_BINDING)
+            .create_view(&Default::default());
+        let sampler = d.create_sampler(&SamplerDescriptor {
+            mag_filter: FilterMode::Linear,
+            min_filter: FilterMode::Linear,
+            ..Default::default()
+        });
+        let source = d.create_bind_group(&BindGroupDescriptor {
+            label: Some("Resolved scene"),
+            layout: &finish.get_bind_group_layout(0),
+            entries: &[
+                BindGroupEntry {
+                    binding: 0,
+                    resource: BindingResource::TextureView(&hdr),
+                },
+                BindGroupEntry {
+                    binding: 1,
+                    resource: BindingResource::Sampler(&sampler),
+                },
+            ],
+        });
         Self {
+            hdr,
+            source,
             size,
             samples,
-            color: (samples > 1).then(|| attachment(format)),
+            color: (samples > 1).then(|| attachment(HDR)),
             depth: attachment(TextureFormat::Depth24Plus),
         }
     }
@@ -163,7 +191,13 @@ impl Gpu {
                 .flags
                 .contains(TextureFormatFeatureFlags::MULTISAMPLE_X4)
         };
-        let samples = if supports_msaa(format) && supports_msaa(TextureFormat::Depth24Plus) {
+        let samples = if adapter
+            .get_texture_format_features(HDR)
+            .flags
+            .contains(TextureFormatFeatureFlags::MULTISAMPLE_RESOLVE)
+            && supports_msaa(HDR)
+            && supports_msaa(TextureFormat::Depth24Plus)
+        {
             4
         } else {
             1
@@ -255,21 +289,46 @@ impl Gpu {
                 },
             ],
         });
-        let pipeline = |is_shadow: bool| {
+        let film = d.create_shader_module(include_wgsl!("finish.wgsl"));
+        let finish = d.create_render_pipeline(&RenderPipelineDescriptor {
+            label: Some("Underwater film"),
+            layout: None,
+            vertex: VertexState {
+                module: &film,
+                entry_point: "screen",
+                buffers: &[],
+            },
+            fragment: Some(FragmentState {
+                module: &film,
+                entry_point: "develop",
+                targets: &[Some(format.into())],
+            }),
+            depth_stencil: None,
+            primitive: Default::default(),
+            multisample: Default::default(),
+            multiview: None,
+        });
+        let pipeline = |is_shadow: bool, ui: bool| {
             let bindings = [&a, &b];
             let layout = d.create_pipeline_layout(&PipelineLayoutDescriptor {
                 label: None,
-                bind_group_layouts: &bindings[..if is_shadow { 1 } else { 2 }],
+                bind_group_layouts: &bindings[..if is_shadow || ui { 1 } else { 2 }],
                 push_constant_ranges: &[],
             });
             let targets = [Some(ColorTargetState {
-                format,
-                blend: Some(BlendState::ALPHA_BLENDING),
+                format: if ui { format } else { HDR },
+                blend: ui.then_some(BlendState::ALPHA_BLENDING),
                 write_mask: ColorWrites::ALL,
             })];
             let attributes = vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32];
             d.create_render_pipeline(&RenderPipelineDescriptor {
-                label: Some(if is_shadow { "Shadow" } else { "Scene" }),
+                label: Some(if is_shadow {
+                    "Shadow"
+                } else if ui {
+                    "HUD"
+                } else {
+                    "Scene"
+                }),
                 layout: Some(&layout),
                 vertex: VertexState {
                     module: &module,
@@ -282,11 +341,11 @@ impl Gpu {
                 },
                 fragment: (!is_shadow).then_some(FragmentState {
                     module: &module,
-                    entry_point: "fs",
+                    entry_point: if ui { "ui" } else { "fs" },
                     targets: &targets,
                 }),
                 primitive: Default::default(),
-                depth_stencil: Some(DepthStencilState {
+                depth_stencil: (!ui).then_some(DepthStencilState {
                     format: if is_shadow {
                         TextureFormat::Depth32Float
                     } else {
@@ -298,7 +357,7 @@ impl Gpu {
                     bias: Default::default(),
                 }),
                 multisample: MultisampleState {
-                    count: if is_shadow { 1 } else { samples },
+                    count: if is_shadow || ui { 1 } else { samples },
                     ..Default::default()
                 },
                 multiview: None,
@@ -314,9 +373,11 @@ impl Gpu {
             },
         );
         Self {
-            pipeline: pipeline(false),
-            shadow: pipeline(true),
-            scene: SceneTargets::new(d, w, h, format, samples),
+            pipeline: pipeline(false, false),
+            overlay: pipeline(false, true),
+            shadow: pipeline(true, false),
+            scene: SceneTargets::new(d, w, h, &finish, samples),
+            finish,
             light,
             device,
             queue,
@@ -334,7 +395,7 @@ impl Gpu {
         }
         let (w, h) = drawable(w, h, self.device.limits().max_texture_dimension_2d);
         if (w, h) != self.scene.size {
-            self.scene = SceneTargets::new(&self.device, w, h, self.format, self.scene.samples);
+            self.scene = SceneTargets::new(&self.device, w, h, &self.finish, self.scene.samples);
         }
         s.configure(
             &self.device,
@@ -361,16 +422,22 @@ impl Gpu {
             .write_buffer(&self.dynamic.v, 0, bytemuck::cast_slice(&m.v));
         self.queue
             .write_buffer(&self.dynamic.i, 0, bytemuck::cast_slice(&m.i));
+        let world =
+            m.i.iter()
+                .skip(opaque as usize)
+                .position(|&index| m.v[index as usize].kind >= 10.)
+                .map(|i| i + opaque as usize)
+                .unwrap_or(m.i.len()) as u32;
         for sh in [true, false] {
             let colors = [Some(RenderPassColorAttachment {
-                view: self.scene.color.as_ref().unwrap_or(target),
-                resolve_target: self.scene.color.as_ref().map(|_| target),
+                view: self.scene.color.as_ref().unwrap_or(&self.scene.hdr),
+                resolve_target: self.scene.color.as_ref().map(|_| &self.scene.hdr),
                 ops: Operations {
                     load: LoadOp::Clear(Color {
                         r: 0.001,
                         g: 0.055,
                         b: 0.087,
-                        a: 1.,
+                        a: 90.,
                     }),
                     store: if self.scene.color.is_some() {
                         StoreOp::Discard
@@ -400,7 +467,33 @@ impl Gpu {
             }
             self.land.draw(&mut pass, self.land.len);
             self.dynamic
-                .draw(&mut pass, if sh { opaque } else { m.i.len() as u32 });
+                .draw(&mut pass, if sh { opaque } else { world });
+        }
+        {
+            let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
+                label: Some("Film and HUD"),
+                color_attachments: &[Some(RenderPassColorAttachment {
+                    view: target,
+                    resolve_target: None,
+                    ops: Operations {
+                        load: LoadOp::Clear(Color::BLACK),
+                        store: StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+            });
+            pass.set_pipeline(&self.finish);
+            pass.set_bind_group(0, &self.scene.source, &[]);
+            pass.draw(0..3, 0..1);
+            if world < m.i.len() as u32 {
+                pass.set_pipeline(&self.overlay);
+                pass.set_bind_group(0, &self.globals, &[]);
+                pass.set_vertex_buffer(0, self.dynamic.v.slice(..));
+                pass.set_index_buffer(self.dynamic.i.slice(..), IndexFormat::Uint32);
+                pass.draw_indexed(world..m.i.len() as u32, 0, 0..1);
+            }
         }
         self.queue.submit([enc.finish()]);
     }

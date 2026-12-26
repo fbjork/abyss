@@ -18,7 +18,7 @@ pub fn chest(i: usize, t: f32) -> Vec3 {
 }
 // The stock is offset from the spine. Compensate for parallax at short range.
 fn stock() -> Vec3 {
-    v(-0.139, 0.542, 0.23)
+    v(-0.175, 0.627, 0.23)
 }
 pub fn angles(p: Vec3, i: usize, t: f32, target: Vec3) -> (f32, f32) {
     let delta = target - p - chest(i, t);
@@ -87,9 +87,9 @@ fn arm(m: &mut Mesh, s: f32, pitch: Quat) {
         v(0.215, 0.319, 0.422)
     };
     let hand = if s < 0. {
-        v(-0.144, 0.409, 0.455)
+        v(-0.18, 0.494, 0.455)
     } else {
-        v(-0.093, 0.435, 0.774)
+        v(-0.129, 0.520, 0.774)
     };
     let hand = stock() + pitch * (hand - stock());
     m.pipe(a, b, 0.116, 0.09, SUIT, 14);
@@ -116,7 +116,7 @@ fn arm(m: &mut Mesh, s: f32, pitch: Quat) {
         a + v(s * 0.031, 0.031, 0.),
         v(0.134, 0.137, 0.162),
         SHELL,
-        8,
+        18,
     );
     m.tube(a.lerp(b, 0.51), a.lerp(b, 0.61), 0.117, BRASS);
     for j in 0..3 {
@@ -130,7 +130,27 @@ fn arm(m: &mut Mesh, s: f32, pitch: Quat) {
     }
 }
 fn rifle(m: &mut Mesh) {
-    let a = v(-0.139, 0.491, 0.23);
+    let a = v(-0.175, 0.576, 0.23);
+    for i in 0..14 {
+        let p = a + Z * (0.17 + i as f32 * 0.025);
+        m.block(p + Y * 0.071, v(0.058, 0.007, 0.007), SHELL);
+        m.block(
+            p - X * 0.059,
+            v(0.006, 0.035, 0.007),
+            if i % 6 == 0 { BRASS } else { SUIT },
+        );
+    }
+    for i in 0..8 {
+        let p = a + Y * 0.099 + Z * (0.18 + i as f32 * 0.021);
+        m.pipe(
+            p,
+            p + Z * 0.01,
+            0.042,
+            0.042,
+            if i == 1 { BRASS } else { SEAL },
+            18,
+        );
+    }
     m.block(a + Z * 0.117, v(0.048, 0.071, 0.156), SUIT);
     m.block(a + Z * 0.344, v(0.059, 0.069, 0.163), SEAL);
     m.block(a + Z * 0.472, v(0.046, 0.042, 0.152), SHELL);
@@ -169,11 +189,45 @@ fn rifle(m: &mut Mesh) {
     );
 }
 fn pack(m: &mut Mesh, s: f32) {
-    let a = v(s * 0.127, 0.028, -0.327);
+    let a = v(s * 0.127, 0.092, -0.327);
     let b = a + v(0., 0.543, 0.121);
-    m.ball(a, v(0.121, 0.136, 0.122), SEAL, 8);
+    m.ball(a, v(0.121, 0.136, 0.122), SEAL, 12);
     m.pipe(a, b, 0.12, 0.12, PAINT, 20);
-    m.bead(b, 0.119, PAINT);
+    m.ball(b, Vec3::splat(0.119), PAINT, 16);
+    let axis = (b - a).normalize();
+    for (u, r, c) in [
+        (0.09, 0.057, BRASS),
+        (0.106, 0.052, SEAL),
+        (0.12, 0.046, TRIM),
+        (0.135, 0.05, SHELL),
+    ] {
+        m.pipe(b + axis * u, b + axis * (u + 0.015), r, r, c, 24);
+    }
+    // Pressure relief valve with a slotted cap.
+    let tap = b + Y * 0.14 - X * s * 0.039;
+    m.pipe(tap, tap - X * s * 0.045, 0.042, 0.042, BRASS, 16);
+    m.pipe(
+        tap - X * s * 0.045,
+        tap - X * s * 0.053,
+        0.031,
+        0.031,
+        SEAL,
+        16,
+    );
+    // Stencilled cylinder number on a tangent plane.
+    let out = v(0.69 * s, 0.16, -0.71).normalize();
+    let across = axis.cross(out);
+    let label = a.lerp(b, 0.887) + out * 0.121;
+    for (x, y, w, h) in [
+        (-0.039, 0., 0.005, 0.026),
+        (-0.012, 0., 0.005, 0.026),
+        (-0.026, 0.022, 0.016, 0.005),
+        (-0.026, -0.022, 0.016, 0.005),
+        (0.021, 0.022, 0.016, 0.005),
+        (0.032, 0., 0.005, 0.026),
+    ] {
+        m.quad(label + across * x + axis * y, across * w, axis * h, SEAL);
+    }
     for (f, r, c, h) in [
         (0., 0.124, SUIT, 0.073),
         (0.164, 0.127, SEAL, 0.081),
@@ -187,22 +241,23 @@ fn pack(m: &mut Mesh, s: f32) {
     m.tube(b + Y * 0.1, b + Y * 0.163, 0.038, TRIM);
     m.tube(b + Y * 0.14, b + Y * 0.14 + X * s * 0.086, 0.031, SEAL);
     let mut last = b + Y * 0.14;
-    for j in 1..=22 {
-        let f = j as f32 / 22.;
+    for j in 1..=52 {
+        let f = j as f32 / 52.;
         let p = b
             + Y * 0.14
             + v(
                 s * (0.185 * (f * 3.14).sin() + 0.076 * f),
-                0.132 * (6.28 * f).sin() - 0.076 * f,
+                0.132 * (6.28 * f).sin() - 0.14 * f,
                 0.553 * f,
             );
+        m.pipe(last, p, 0.026, 0.026, SEAL, 12);
         m.pipe(
             last,
-            p,
-            if j % 2 == 0 { 0.028 } else { 0.023 },
-            0.024,
-            SEAL,
-            7,
+            last.lerp(p, 0.43),
+            0.029,
+            0.029,
+            if j < 5 || j > 48 { BRASS } else { SUIT },
+            12,
         );
         last = p;
     }
@@ -286,7 +341,7 @@ pub fn build(m: &mut Mesh, i: usize, t: f32, walking: bool, elevation: f32) {
     let head = v(0., 0.794, 0.222);
     m.pipe(head - Y * 0.2, head - Y * 0.134, 0.231, 0.21, SEAL, 20);
     m.pipe(head - Y * 0.153, head - Y * 0.127, 0.224, 0.221, TRIM, 20);
-    m.ball(head, v(0.226, 0.225, 0.242), SUIT, 14);
+    m.ball(head, v(0.226, 0.225, 0.242), SUIT, 28);
     // The rear shell, locking collar and service panel are visible in shoulder view.
     for (z, r, c) in [
         (-0.054, 0.224, SEAL),
@@ -319,6 +374,45 @@ pub fn build(m: &mut Mesh, i: usize, t: f32, walking: bool, elevation: f32) {
     m.kind = 6.;
     for s in [-1., 1.] {
         let side = head + X * s * 0.198;
+        for i in 0..12 {
+            let a = i as f32 * std::f32::consts::TAU / 12.;
+            let radial = Y * a.cos() + Z * a.sin();
+            let p = side + radial * 0.072 + X * s * 0.049;
+            m.pipe(
+                p,
+                p + X * s * 0.01,
+                0.009,
+                0.008,
+                if i % 3 == 0 { BRASS } else { SEAL },
+                6,
+            );
+        }
+        for i in 0..7 {
+            let a = i as f32 * 0.32 - 0.5;
+            let radial = Y * a.sin() - Z * a.cos();
+            let p = head + X * s * 0.12 + radial * 0.207;
+            m.pipe(p, p + radial * 0.012, 0.006, 0.006, TRIM, 6);
+        }
+        for (z, r, c) in [
+            (-0.015, 0.229, TRIM),
+            (0.009, 0.232, SEAL),
+            (0.021, 0.231, BRASS),
+            (0.029, 0.229, TRIM),
+        ] {
+            if s < 0. {
+                m.pipe(head + Z * z, head + Z * (z + 0.009), r, r, c, 44);
+            }
+        }
+        // Guard over the comms unit.
+        let cap = side + X * s * 0.079;
+        m.pipe(cap, cap + X * s * 0.005, 0.028, 0.028, BRASS, 18);
+        for j in -2..=2 {
+            m.block(
+                cap + X * s * 0.006 + Y * j as f32 * 0.008,
+                v(0.002, 0.002, 0.016),
+                SEAL,
+            );
+        }
         for (f, r, c) in [
             (0., 0.103, SEAL),
             (0.031, 0.085, SHELL),

@@ -238,7 +238,7 @@ impl Game {
         let n = m.i.len() as u32;
         if self.aim {
             m.kind = 9.;
-            m.quad(eye + Vec3::Y * 6., Vec3::X * 55., Vec3::Z * 55., 0xffffff);
+            m.block(eye, Vec3::new(42., 22., 42.), 0xffffff);
         }
         if self.ui {
             hud::overlay(&mut m, self, vp, w as f32 / h as f32)
@@ -455,16 +455,22 @@ mod tests {
     #[test]
     fn metal_shader_translation() {
         use naga::{back::msl, valid::*};
-        let shader = naga::front::wgsl::parse_str(include_str!("ocean.wgsl")).unwrap();
-        let info = Validator::new(ValidationFlags::all(), Capabilities::empty())
-            .validate(&shader)
-            .unwrap();
-        let (source, meta) =
-            msl::write_string(&shader, &info, &Default::default(), &Default::default()).unwrap();
-        assert!(source.contains("fragment"));
-        assert_eq!(meta.entry_point_names.len(), 3);
-        for name in meta.entry_point_names {
-            name.unwrap();
+        for (shader, count) in [
+            (include_str!("ocean.wgsl"), 4),
+            (include_str!("finish.wgsl"), 2),
+        ] {
+            let shader = naga::front::wgsl::parse_str(shader).unwrap();
+            let info = Validator::new(ValidationFlags::all(), Capabilities::empty())
+                .validate(&shader)
+                .unwrap();
+            let (source, meta) =
+                msl::write_string(&shader, &info, &Default::default(), &Default::default())
+                    .unwrap();
+            assert!(source.contains("fragment"));
+            assert_eq!(meta.entry_point_names.len(), count);
+            for name in meta.entry_point_names {
+                name.unwrap();
+            }
         }
     }
     #[test]

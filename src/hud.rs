@@ -85,7 +85,7 @@ impl Panel<'_> {
             };
             for path in paths.split_whitespace() {
                 for (a, b) in path.chars().zip(path.chars().skip(1)) {
-                    self.line(pt(a), pt(b), (h * 0.13).max(1.6), c)
+                    self.line(pt(a), pt(b), (h * 0.13).max(1.94), c)
                 }
             }
         }
@@ -206,21 +206,21 @@ pub(super) fn overlay(m: &mut Mesh, g: &Game, vp: Mat4, aspect: f32) {
             }
         }
         u.rect(point.x - 2., point.y - 2., 4., 4., WHITE, 1.);
-        u.rect(point.x - 47., point.y - 72., 94., 15., INK, 0.8);
+        u.rect(point.x - 47., point.y - 126., 94., 15., INK, 0.8);
         for i in 0..HEALTH {
             u.rect(
                 point.x - 43. + 22. * i as f32,
-                point.y - 68.,
+                point.y - 122.,
                 19.,
                 7.,
                 if i < g.hp { 0xff6949 } else { 0x364553 },
                 1.,
             );
         }
-        u.rect(point.x + 50., point.y - 76., 92., 24., INK, 0.78);
+        u.rect(point.x + 50., point.y - 130., 92., 24., INK, 0.78);
         u.label(
             point.x + 60.,
-            point.y - 70.,
+            point.y - 124.,
             13.,
             12.,
             if hit { "HIT" } else { "LOCKED" },

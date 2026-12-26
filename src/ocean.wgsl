@@ -52,25 +52,47 @@ fn daylight(p:vec3f)->f32{
  return vis;
 }
 fn luminance(c:vec3f)->f32{return dot(c,vec3f(.26,.63,.11));}
+@fragment fn ui(o:Out)->@location(0) vec4f{return vec4f(pow(o.c,vec3f(2.2)),o.k-10.);}
 @fragment fn fs(o:Out)->@location(0) vec4f{
  let p=o.p;
  let footprint=max(length(dpdx(p)),length(dpdy(p)));
- if o.k>=10.{return vec4f(pow(o.c,vec3f(2.2)),o.k-10.);}
+
  let t=f.eye.w;
  let eye=f.eye.xyz;
  let dist=distance(p,eye);
  let v=(eye-p)/dist;
+ // Suspended sediment. Fade particles near the lens and at the horizon.
+ if o.k>8.35 && o.k<8.5 {
+    let normal=normalize(o.n);
+    let facing=abs(dot(normal,v));
+    let sparkle=pow(max(0.,dot(normal,normalize(v+vec3f(.34,.84,-.3)))),22.);
+    let bubble=vec3f(.022,.16,.21)+vec3f(.71,.92,1.)*(pow(1.-facing,3.)+sparkle*2.);
+    return vec4f(bubble,1./o.pos.w);
+ }
+ if o.k>8.2 && o.k<8.35 {
+    let radius=length(o.n.xy);
+    if radius>.98 || dist<1.8 {discard;}
+    let glint=(1.-radius*radius)*smoothstep(1.8,4.,dist)*exp(-dist*.083);
+    return vec4f(vec3f(.005,.06,.085)+vec3f(.95,1.2,1.3)*glint*glint,1./o.pos.w);
+ }
  if o.k>8.5 {
- let q=p.xz*.19;
- let r=noise(q*1.7+t*.23)+.51*noise(q*4.2-t*.16)+.26*noise(q*8.+t*.38);
- let ray=pow(max(.0,dot(-v,normalize(vec3f(.76,.36,-.49)))),16.);
- let sky=vec3f(.015,.258,.335)+smoothstep(.08,.46,-v.y)*(.34+ray)*vec3f(.11,.48,.56)*(r+.58*caustic(q,t));
- return vec4f(pow(sky,vec3f(2.2)),1.);
+    let d=-v;
+    let q=d.xz*2.6/max(.053,d.y+.105);
+    let w=q+vec2f(noise(q*1.4+t*.24),noise(q*2.2-t*.19))*.47;
+    let ripple=noise(w*3.-t*.3)*.44+noise(w*8.+t*.5)*.34+noise(w*21.)*.22;
+    let alignment=dot(d,normalize(vec3f(.61,.32,-.73)));
+    let glare=pow(max(0.,alignment),38.);
+    let rays=noise(vec2f(atan2(d.z,d.x)*36.+t*.15,d.y*2.));
+    let brightness=smoothstep(.04,.35,d.y);
+    let wave=pow(1.7*ripple,4.)+.45*caustic(w*1.6,t);
+    var sky=vec3f(.003,.036,.057)+vec3f(.005,.08,.106)*rays;
+    sky+=brightness*(.2+glare*2.)*(.26+wave)*vec3f(.08,.69,.8);
+    return vec4f(sky,60.);
  }
  let shoulder=f.info.z<8.;
 
  let uv=p.xz+p.y*vec2f(.47,.94);
- let grain=hash(floor(uv*125.));
+ let grain=hash(floor(uv*651.));
  let a=noise(uv*1.2)*.41+noise(uv*5.)*.25+noise(uv*17.)*.21+noise(uv*40.)*.13;
  var albedo=o.c;
  var n=normalize(o.n+vec3f(0.,.0001,0.));
@@ -131,10 +153,24 @@ fn luminance(c:vec3f)->f32{return dot(c,vec3f(.26,.63,.11));}
  ao*=.61+.39*smoothstep(.04,.8,p.y);
  }
  }else if suit {
- rough=select(.37,.1,o.k>6.5);
- albedo*=.84+.19*grain+.11*a;
+ // High-frequency pitting, scuffed enamel and exposed metal.
+ let plane=select(p.xy,p.zy,abs(n.x)>abs(n.z));
+ let wear=sample_map(3,select(plane,p.xz,abs(n.y)>.82)*1.64,footprint*1.64);
+ let chips=1.-smoothstep(.15,.26,wear.color.r+.19*(grain-.5));
+ let brushed=noise(uv*vec2f(85.,1200.));
+ rough=select(.32+.22*brushed,.09,o.k>6.5);
+ let scratches=smoothstep(.79,.91,brushed*.59+grain*.41);
+ albedo=mix(albedo,vec3f(.31,.34,.33),chips*.78);
+ albedo*=.63+.22*grain+.29*wear.color.r;
+ albedo+=.16*scratches;
+ n=normalize(n+vec3f(wear.detail.xy-.5,grain-.5)*.115);
  }else if reef{
- albedo*=.59+.33*a+.39*grain;
+ let fleck=noise(uv*58.);
+ albedo*=.43+.35*a+.34*grain+.31*fleck;
+ if o.c.g>.5 {
+    albedo*=.71+.37*noise(uv*22.)+.13*sin(54.*p.y);
+    albedo+=vec3f(.21,.12,.04)*smoothstep(.8,.95,fleck);
+ }
  n=normalize(n+vec3f(grain-.5,a-.5,.5-grain)*.33);
  ao=.58+.42*smoothstep(.09,1.5,p.y);
  }
@@ -155,7 +191,7 @@ fn luminance(c:vec3f)->f32{return dot(c,vec3f(.26,.63,.11));}
  }
  if suit {
  let rim=pow(max(dot(n,normalize(vec3f(-.22,.84,-.44))),0.),4.);
- col+=vec3f(.61,.86,1.)*(rim*.47+.13*fres+.38*pow(max(n.y,0.),12.));
+ col+=vec3f(.61,.86,1.)*(rim*.34+.10*fres+.28*pow(max(n.y,0.),12.));
  if o.k>6.5 {
  let reflected=reflect(-v,n);
  col+=vec3f(.22,.59,.65)*smoothstep(.1,.81,reflected.y)+vec3f(.7,.95,1.)*smoothstep(.97,1.,dot(reflected,light));
@@ -166,8 +202,8 @@ fn luminance(c:vec3f)->f32{return dot(c,vec3f(.26,.63,.11));}
  if o.c.r>.99 && o.c.g>.78 || o.c.b>.99 && o.c.g>.92 || (squid && o.c.r>.98) {col=o.c*1.54;}
  if squid {
  let sheen=pow(max(dot(n,normalize(v+light)),0.),24.);
- col+=albedo*(.11+.21*grain)+fres*vec3f(.3,.61,.71)+sheen*.38;
- if o.c.r>.98 {col=vec3f(1.43,.46,.19)*(.42+.58*grain);}
+ col+=albedo*(.03+.34*noise(uv*76.))+fres*vec3f(.21,.46,.57)+sheen*.38;
+ if o.c.r>.98 {col=vec3f(2.15,.58,.18)*(.76+.24*grain);}
  }
  if ground {
  let pool=exp(-dot(p.xz-vec2f(-2.4,2.),p.xz-vec2f(-2.4,2.))*.043);
@@ -201,7 +237,22 @@ fn luminance(c:vec3f)->f32{return dot(c,vec3f(.26,.63,.11));}
  let width=.064+along*.27;
  let glow=exp(-dot(offset,offset)/(width*width))*exp(-along*1.28);
  let cone=smoothstep(.95,.995,dot(normalize(r),b))*max(dot(n,-b),0.)/(1.+dot(r,r)*.3);
- col+=vec3f(.75,.9,1.)*(glow*1.04+cone*.48);
+ col+=vec3f(.75,.9,1.)*(glow*select(1.04,.55,shoulder)+cone*.48);
+ }
+ // Broad patches of direct light through gaps between waves.
+ if !shoulder {
+    let window=projected-vec2f(-1.6,.4);
+    let band=dot(window,vec2f(.85,-.53))+.43*sin(projected.x+t*.36);
+    let pool=exp(-.34*band*band)+.67*exp(-.8*(band-4.)*(band-4.));
+    let beam=pool*(.64+noise(projected*.52+t*.063));
+    if ground || rock || reef {
+        col*=.68+.39*beam+.21*sunField;
+        col+=vec3f(.18,.21,.18)*vis*beam*ao*(.48+ca);
+    }
+    if suit {
+        col+=vec3f(.37,.56,.64)*pow(max(0.,dot(n,light)),5.)*vis;
+    }
+    col+=vec3f(.046,.14,.16)*beam*shafts*.18;
  }
  if ground && f.info.w>0. {
  let g=grid(p.xz);let d=abs(fract(g)-.5);
@@ -227,12 +278,23 @@ fn luminance(c:vec3f)->f32{return dot(c,vec3f(.26,.63,.11));}
  col+=vec3f(.024,.23,.29)*scatter*scatter*smoothstep(1.,12.,dist);
  if suit && dist<2. {
  col*=.82+grain*.2;
- col+=vec3f(.15,.27,.32)*fres;
+ col+=vec3f(.11,.18,.21)*fres;
  }
+ }
+ // Light falls off rapidly beyond the damaged hatch seal.
+ let inside=dot(p.xz-vec2f(6.94,-4.9),vec2f(.497,-.868));
+ if hull && p.x>4. && p.z< -3. && o.c.g<.78 {
+    col*=1.-.81*smoothstep(.1,2.8,inside);
+ }
+ if shoulder {
+    let ray=-v;
+    let u=(ray.z+.76)/(max(.04,.41-ray.y));
+    let beams=.55*noise(vec2f(u*9.+.15*t,ray.y))+.3*noise(vec2f(u*27.-.1*t,ray.y))+.15*noise(vec2f(u*92.,t*.2));
+    col+=vec3f(.29,.69,.79)*pow(beams,3.)*smoothstep(1.6,11.,dist)*smoothstep(-.18,.32,ray.y);
  }
  if o.k>7.5 {col=o.c*1.55;}
  if squid {col+=f.goal.w*vec3f(1.,.4,.18);}
  let screen=o.pos.xy/f.info.xy-.5;
  col*=1.-.61*dot(screen,screen);
- return vec4f(pow(max(col,vec3f(0.)),vec3f(2.2)),1.);
+ return vec4f(pow(max(col,vec3f(0.)),vec3f(2.2)),1./o.pos.w);
 }

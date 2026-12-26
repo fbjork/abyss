@@ -1,6 +1,6 @@
 # ABYSS · Relay 07
 
-A Rust 3D graphics demo of a dive team approaching a flooded station. All geometry is procedural. The reference image and the included screenshot are never loaded by the renderer.
+A Rust 3D graphics demo of a dive team approaching a flooded station. All geometry is procedural. The reference image and the included screenshots are never loaded by the renderer.
 
 ![Relay 07 tactical view](relay.png)
 
@@ -68,7 +68,7 @@ These modes use the same scene, renderer and shaders as the window. They advance
 - `src/mesh.rs` and `src/world.rs` build the static reef and station and animate the divers, tentacles, particles and fish.
 - `src/diver.rs` builds each articulated diver and positions their helmet lamp. `src/materials.rs` packs the embedded [Poly Haven maps](assets/README.md) into a mipmapped texture array.
 - The renderer requests the adapter’s texture resolution limits and scales the drawable only if a physical dimension exceeds the hardware limit. It uses 4× multisampling when supported.
-- `src/gpu.rs` runs a 2048² directional shadow pass followed by a shaded scene pass. `src/ocean.wgsl` handles surface variation, caustics, depth fog, approximate light scattering and beam effects.
-- `src/hud.rs` draws the path and a vector interface.
+- `src/gpu.rs` runs a 2048² directional shadow pass followed by a 16-bit floating-point scene pass. `src/ocean.wgsl` handles surface variation, caustics, depth fog, approximate light scattering and beam effects.
+- `src/finish.wgsl` uses the resolved scene color and view depth for contact shading, glow, filmic tone mapping and grain. The path is drawn in the world. The vector interface from `src/hud.rs` is composited after tone mapping.
 
 The preview was rendered on Linux using Mesa llvmpipe. The source passed an Apple Silicon cargo check and tests covering Metal shader translation, camera picking, geometry, Retina sizing, squad movement, weapon alignment and combat. Linking, interactive input and GPU performance on macOS remain unverified. Models and materials are stylized. At low camera angles foreground scenery can obscure units. The shadows and light scattering are approximations.

@@ -53,11 +53,11 @@ impl Game {
         let aim = self.target();
         let forward = (aim - head).normalize();
         let right = forward.cross(Vec3::Y).normalize();
-        let eye = head + right * 0.82 - forward * 0.9 + Vec3::Y * 0.159;
+        let eye = head + right * 0.973 - forward * 1.29 + Vec3::Y * 0.065;
         let center = (aim - eye).normalize() - right * (0.124 * aspect.min(1.8))
-            + Vec3::Y * (0.052 * self.kick() - 0.047);
+            + Vec3::Y * (0.052 * self.kick() - 0.027);
         (
-            Mat4::perspective_rh(0.682, aspect, 0.42, 95.)
+            Mat4::perspective_rh(0.564, aspect, 0.42, 95.)
                 * Mat4::look_to_rh(eye, center.normalize(), Vec3::Y),
             eye,
         )

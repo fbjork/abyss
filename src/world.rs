@@ -160,6 +160,48 @@ fn station(m: &mut Mesh) {
         m.tube(a + v(0., 0.83, 1.27), b + v(0., 0.83, 1.27), 0.042, DARK);
         m.block(a - Vec3::Y * 1.6, v(0.16, 0.8, 1.), DARK)
     }
+    // Auxiliary tower rises above the pressure corridor.
+    m.origin = v(2.87, 0., -9.82);
+    m.yaw = -0.63;
+    for (y, h, r, c) in [
+        (0., 5.24, 1.66, BONE),
+        (3.02, 0.26, 1.68, RUST),
+        (3.36, 0.07, 1.69, STEEL),
+        (4.83, 0.13, 1.71, DARK),
+        (5., 0.18, 1.74, STEEL),
+        (5.18, 0.37, 1.53, DARK),
+    ] {
+        m.pipe(Vec3::Y * y, Vec3::Y * (y + h), r, r, c, 48);
+    }
+    for i in 0..32 {
+        let a = i as f32 * TAU / 32.;
+        let n = v(a.sin(), 0., a.cos());
+        m.bead(n * 1.69 + Vec3::Y * 4.9, 0.044, STEEL);
+        if i % 8 == 4 {
+            m.tube(
+                n * 1.67 + Vec3::Y * 2.,
+                n * 1.67 + Vec3::Y * 5.,
+                0.082,
+                DARK,
+            );
+        }
+    }
+    for (x, y, w, h) in [
+        (-0.47, 4.1, 0.074, 0.47),
+        (-0.117, 4.1, 0.074, 0.47),
+        (-0.29, 4.5, 0.18, 0.07),
+        (-0.29, 3.7, 0.18, 0.07),
+        (0.29, 4.5, 0.23, 0.07),
+        (0.42, 4.1, 0.085, 0.47),
+    ] {
+        let a = x / 1.66_f32;
+        m.quad(
+            v(a.sin() * 1.67, y, a.cos() * 1.67),
+            v(a.cos(), 0., -a.sin()) * w,
+            Vec3::Y * h,
+            DARK,
+        );
+    }
     m.origin = v(6.94, 2.34, -4.9);
     m.yaw = -0.52;
     // Ribbed open pressure lock
@@ -191,6 +233,33 @@ fn station(m: &mut Mesh) {
         ] {
             m.tube(n * r + Vec3::Z * d, b * r + Vec3::Z * d, 0.088, c)
         }
+        // Split armour and exposed hydraulic lines.
+        if (4..14).contains(&i) || (47..61).contains(&i) {
+            let reach = 0.28 + 0.54 * (i as f32 * 13.4).cos().abs();
+            let root = n * 2.81 + Vec3::Z * 0.19;
+            let torn = (b - n) * 0.94 + n * ((i as f32 * 3.76).sin() * 0.38) + Vec3::Z * reach;
+            m.quad(
+                root + torn * 0.5,
+                torn * 0.5,
+                (b - n) * 1.25,
+                if i % 3 == 0 { RUST } else { STEEL },
+            );
+            m.tube(root, root + torn, 0.022, BONE);
+            if i % 4 == 0 {
+                let mut last = root;
+                for j in 1..=18 {
+                    let u = j as f32 / 18.;
+                    let end = root
+                        + v(
+                            0.28 * (u * 6.).sin(),
+                            -u * (0.5 + reach),
+                            0.49 * u + 0.26 * (u * 4.).sin(),
+                        );
+                    m.tube(last, end, 0.023, DARK);
+                    last = end;
+                }
+            }
+        }
         m.bead(n * 2.68 + Vec3::Z * 0.29, 0.056, DARK);
         if i % 8 == 0 {
             m.tube(
@@ -204,14 +273,14 @@ fn station(m: &mut Mesh) {
     for i in 0..11 {
         m.block(
             v(-2.5 + i as f32 * 0.5, 0., -3.86),
-            v(0.22, 2.4, 0.1),
+            v(0.22, (6.8 - (-2.5 + i as f32 * 0.5).powi(2)).sqrt(), 0.1),
             0x162635,
         );
     }
     for x in [-1.3, 1.3] {
         m.block(v(x, 0.3, -3.65), v(0.033, 0.58, 0.05), LAMP)
     }
-    m.block(v(0., 0., -4.), v(3., 3., 0.1), DARK);
+    m.pipe(v(0., 0., -4.), v(0., 0., -3.98), 2.6, 2.6, DARK, 48);
     for i in 0..12 {
         m.block(
             v(0., -2.22, i as f32 * 0.39 - 2.),
@@ -294,6 +363,9 @@ pub fn landscape() -> Mesh {
         (11., 0., 2.),
         (-11., 6., 2.),
         (3.45, 7.5, 1.2),
+        (17., -4., 4.),
+        (19., -9., 6.),
+        (22., 0., 5.),
     ] {
         let p = v(x, 0., z);
         m.kind = 2.;
@@ -301,14 +373,14 @@ pub fn landscape() -> Mesh {
             let d = v(m.rand() - 0.5, 0., m.rand() - 0.5) * r * 2.4;
             let s = r / (1. + i as f32 * 0.34);
             m.ball(
-                p + d * 0.85,
+                p + d * if x > 15. { 0.3 } else { 0.85 },
                 v(s, s * 0.67, s * 0.84),
                 [0x494937, 0x394444, 0x70604b, 0x425953][i % 4],
                 if i < 5 { 19 } else { 7 },
             )
         }
         m.kind = 4.;
-        if r > 1. {
+        if r > 1. && r < 3. {
             for j in 0..4 {
                 coral(
                     &mut m,
@@ -320,7 +392,7 @@ pub fn landscape() -> Mesh {
             }
             for _ in 0..14 {
                 let a = p + v(m.rand() * 1.2 - 0.55, 0., 0.82);
-                let b = a + v(m.rand() * 0.6 - 0.3, 0.52 + m.rand() * 1.22, 0.2);
+                let b = a + v(m.rand() * 0.85 - 0.42, 0.31 + m.rand() * 1.42, 0.2);
                 m.pipe(a, b, 0.064, 0.125, 0xf49a18, 10);
                 m.pipe(b, b + Vec3::Y * 0.016, 0.09, 0.09, 0x50291a, 10)
             }
@@ -361,6 +433,30 @@ pub fn landscape() -> Mesh {
             14,
         );
     }
+    // Low blade clusters break the transition between rock and sand.
+    for center in [
+        v(4.6, 0., 1.7),
+        v(-4.7, 0., 5.),
+        v(6., 0., 5.),
+        v(-2., 0., -4.8),
+        v(3.5, 0., -6.),
+    ] {
+        for _ in 0..42 {
+            let root = center + v(m.rand() - 0.5, 0., m.rand() - 0.5) * 3.;
+            for _ in 0..9 {
+                let height = 0.12 + 0.38 * m.rand();
+                let tip = root + v(m.rand() - 0.5, 1., m.rand() - 0.5) * height;
+                m.pipe(
+                    root,
+                    tip,
+                    0.019,
+                    0.001,
+                    if height > 0.37 { 0x95812e } else { 0x456639 },
+                    4,
+                );
+            }
+        }
+    }
     m.kind = 2.;
     for _ in 0..4100 {
         let p = v(m.rand() * 26. - 13., 0., m.rand() * 17. - 9.);
@@ -379,8 +475,8 @@ pub(super) fn actors(game: &crate::Game) -> Mesh {
     let t = game.time;
     let positions = game.squad.map(|u| u.pos);
     let mut m = Mesh {
-        v: Vec::with_capacity(92000),
-        i: Vec::with_capacity(350000),
+        v: Vec::with_capacity(176000),
+        i: Vec::with_capacity(780000),
         ..Default::default()
     };
     for (i, p) in positions.into_iter().enumerate() {
@@ -400,83 +496,32 @@ pub(super) fn actors(game: &crate::Game) -> Mesh {
             elevation,
         );
 
-        for j in 0..23 {
+        m.kind = 8.4;
+        for j in 0..29 {
             let y = (t * 0.7 + m.rand() * 4.).rem_euclid(4.);
             let r = 0.009 + m.rand() * 0.024;
-            if game.aim && game.active == i {
+            let close = game.aim && game.active == i;
+            if close && (y > 0.72 || j % 2 == 0) {
                 continue;
             }
             m.bead(
                 v(
                     (j as f32 + y * 4.).sin() * 0.14,
                     [1.72, 1.59, 1.34, 1.65][i] + y,
-                    -0.2 - y * 0.11,
+                    if close {
+                        0.19 + y * 0.21
+                    } else {
+                        -0.2 - y * 0.11
+                    },
                 ),
-                r,
+                if close { r * 0.48 } else { r },
                 0x9adddf,
             )
         }
     }
     if game.hp > 0 {
         m.origin = game.target() + v(0.25, 0.18, -0.13) * game.impact();
-        m.yaw = -1.02;
-        m.kind = 5.;
-        m.ball(Vec3::ZERO, v(0.59, 0.475, 1.23), 0x424873, 22);
-        for i in 0..10 {
-            let z = i as f32 * 0.176 - 0.92;
-            let scale = (1. - z * z / 1.51).sqrt();
-            let mut a = v(0.59, 0.0, z);
-            for j in 0..23 {
-                let q = TAU * j as f32 / 22.;
-                let b = v(
-                    q.cos() * 0.608 * scale,
-                    q.sin() * 0.49 * scale,
-                    z + 0.048 * (q * 3. + t).sin(),
-                );
-                if j > 0 {
-                    m.tube(a, b, 0.012, 0xff7247)
-                }
-                a = b
-            }
-        }
-        m.ball(v(0., 0., 0.98), v(0.52, 0.46, 0.54), 0x665993, 14);
-        for s in [-1., 1.] {
-            let eye = v(s * 0.418, 0.07, 1.21);
-            m.bead(eye, 0.183, 0x273849);
-            m.bead(eye + v(s * 0.048, 0., 0.064), 0.144, 0xf2b548);
-            m.bead(eye + v(s * 0.085, 0., 0.095), 0.122, 0x031726);
-            m.bead(eye + v(s * 0.129, 0.05, 0.193), 0.034, BLUE)
-        }
-        for side in [-1., 1.] {
-            for j in 0..36 {
-                let z = j as f32 * 0.054 - 1.14;
-                let radius = 0.585 * (1. - z * z / 1.52).sqrt();
-                let edge = v(side * (radius + 0.13), 0.08 * (z * 8. + t * 4.).sin(), z);
-                m.pipe(
-                    v(side * radius * 0.78, 0., z),
-                    edge,
-                    0.039,
-                    0.019,
-                    0x925598,
-                    6,
-                );
-                m.bead(edge, 0.018, 0xeca88c)
-            }
-        }
-        for i in 0..8 {
-            let a = i as f32 * 0.785;
-            let mut p = v(0., 0., 1.);
-            for j in 1..22 {
-                let u = j as f32 / 21.;
-                let b = v(
-                    a.cos() * (0.3 + 0.73 * u) + 0.18 * (u * 7. + t + a).sin(),
-                    a.sin() * (0.31 + u * 0.36) - u * 1.22,
-                    1. + u * 1.35 + 0.19 * (a + t + u * 4.).cos(),
-                );
-                m.pipe(p, b, 0.106 - 0.092 * u, 0.1 - 0.092 * u, 0x9973a1, 8);
-                p = b
-            }
-        }
+        cuttlefish(&mut m, t);
     }
     m.origin = Vec3::ZERO;
     m.yaw = 0.;
@@ -491,7 +536,7 @@ pub(super) fn actors(game: &crate::Game) -> Mesh {
                 m.rand() * 2. + 2.
             },
         );
-        if p.x.abs() < 4. && p.z > 0. {
+        if p.x.abs() < 4. && p.z > 0. || game.aim && p.distance(game.squad[game.active].pos) < 3.1 {
             continue;
         }
         m.ball(p, v(0.143, 0.04, 0.035), 0xb5d8d6, 4);
@@ -504,14 +549,124 @@ pub(super) fn actors(game: &crate::Game) -> Mesh {
             4,
         )
     }
-    for _ in 0..1150 {
+    m.kind = 8.3;
+    for _ in 0..3400 {
         let p = v(
             m.rand() * 28. - 14. + 0.26 * t.sin(),
             m.rand() * 7.,
             m.rand() * 18. - 10.,
         );
-        let r = 0.004 + m.rand() * 0.011;
-        m.quad(p, Vec3::X * r, Vec3::Y * r, 0x85b9bc)
+        let r = 0.003 + m.rand() * 0.009;
+        m.quad(p, v(0.55, 0., 0.835) * r, Vec3::Y * r, 0x85b9bc);
+        let start = m.v.len() - 4;
+        for (vertex, uv) in
+            m.v[start..]
+                .iter_mut()
+                .zip([(-1., -1.), (1., -1.), (1., 1.), (-1., 1.)])
+        {
+            vertex.n = v(uv.0, uv.1, 0.);
+        }
     }
     m
+}
+// Sweep a tapered mantle, with a travelling wave along the two fin margins.
+fn cuttlefish(m: &mut Mesh, t: f32) {
+    m.yaw = -1.84;
+    m.kind = 5.;
+    let skin = |a: f32, u: f32| {
+        let r = (1. - u * u).max(0.).sqrt() * (1. + 0.18 * u);
+        let fin = a.cos().abs().powi(18);
+        let wave = (10. * u + 4. * t).sin();
+        v(
+            a.cos() * r * (0.68 + fin * (0.39 + 0.08 * wave)),
+            0.55 * r * a.sin() + 0.18 * fin * r * wave - 0.28 * u + 0.11 * u * u,
+            u * 1.47 - 0.35,
+        )
+    };
+    let start = m.v.len() as u32;
+    for j in 0..=80 {
+        let u = j as f32 / 40. - 1.;
+        for i in 0..=80 {
+            let a = TAU * i as f32 / 80.;
+            let n = (skin(a + 0.01, u) - skin(a - 0.01, u))
+                .cross(skin(a, u + 0.001) - skin(a, u - 0.001))
+                .normalize_or_zero();
+            m.add(
+                skin(a, u),
+                n,
+                if a.sin().abs() < 0.27 {
+                    0x746088
+                } else {
+                    0x334260
+                },
+            );
+            let k = start + j * 81 + i;
+            if i * j > 0 {
+                m.i.extend([k - 82, k - 81, k, k, k - 1, k - 82]);
+            }
+        }
+    }
+    for j in 0..11 {
+        let point = |i: f32| {
+            let a = TAU * i / 60.;
+            let u = -0.91 + j as f32 * 0.161 + 0.103 * a.sin() + 0.023 * (a * 5. + t).cos();
+            skin(a, u)
+        };
+        for i in 0..60 {
+            let a = point(i as f32);
+            let b = point(i as f32 + 1.);
+            m.tube(a, b, 0.012 + 0.009 * (a.x * 6. + t).sin(), 0xff7135);
+            if i % 3 == 0 {
+                m.bead(a + Vec3::Z * 0.045, 0.014, 0xff8e43);
+            }
+        }
+    }
+    let head = v(0., -0.16, 0.87);
+    m.ball(head, v(0.61, 0.48, 0.53), 0x45405c, 22);
+    for s in [-1., 1.] {
+        let eye = head + v(0.48 * s, 0.062, 0.192);
+        let axis = v(0.77 * s, 0.10, 0.63);
+        m.ball(eye, Vec3::splat(0.224), 0x23233e, 14);
+        for (d, r, c) in [
+            (0.082, 0.173, 0xff7732),
+            (0.12, 0.142, 0x7bfaff),
+            (0.14, 0.132, 0x102436),
+        ] {
+            m.ball(eye + axis * d, Vec3::splat(r), c, 12);
+        }
+        m.bead(eye + axis * 0.255 + Vec3::Y * 0.052, 0.044, BLUE);
+        for i in 0..15 {
+            let a = i as f32 * 0.19;
+            m.bead(
+                head + v(s * 0.52 * a.cos(), 0.44 * a.sin(), 0.248),
+                0.046,
+                0xff6932,
+            );
+        }
+    }
+    for i in 0..10 {
+        let a = i as f32 * TAU / 10.;
+        let arm = |u: f32| {
+            let bend = u * 6. + t * 1.35 + a * 2.;
+            head + v(
+                a.cos() * (0.34 + 1.22 * u) + 0.26 * u * bend.sin(),
+                a.sin() * (0.29 + 0.58 * u) - u * (1.23 + 0.34 * a.sin()) + 0.35 * u * bend.cos(),
+                0.23 + u * (1.47 + 0.46 * (3. * a).sin()) + 0.41 * u * (bend + a).sin(),
+            )
+        };
+        for j in 0..36 {
+            let u = j as f32 / 36.;
+            let p = arm(u);
+            let q = arm(u + 1. / 36.);
+            let r = 0.114 * (1. - u) + 0.009;
+            m.pipe(p, q, r, r - 0.0028, 0x735c81, 10);
+            let edge = v(a.cos(), a.sin(), 0.);
+            if j % 3 == 0 {
+                m.bead(p + edge * r, r * 0.21, 0xff8144);
+            }
+            if j < 24 && j % 2 == 0 {
+                m.bead(p - edge * r, r * 0.39, 0xd3ae92);
+            }
+        }
+    }
 }
