@@ -484,14 +484,15 @@ pub(super) fn actors(game: &crate::Game) -> Mesh {
     }
     for (i, p) in positions.into_iter().enumerate() {
         m.origin = p;
+        let gait = game.squad[i].gait;
         if game.squad[i].life == 0 {
             // A lost diver settles on the seabed with the lamp out.
             let start = m.v.len();
-            m.yaw = DIR[i];
-            crate::diver::build(&mut m, i, 0., false, 0.);
-            let roll = Quat::from_rotation_y(DIR[i])
+            m.yaw = gait.yaw;
+            crate::diver::build(&mut m, i, 0., Default::default(), 0.);
+            let roll = Quat::from_rotation_y(gait.yaw)
                 * Quat::from_rotation_x(1.5)
-                * Quat::from_rotation_y(-DIR[i]);
+                * Quat::from_rotation_y(-gait.yaw);
             for vtx in &mut m.v[start..] {
                 vtx.p = p + Vec3::Y * 0.36 + roll * (vtx.p - p - Vec3::Y * 0.8);
                 vtx.n = roll * vtx.n;
@@ -503,16 +504,10 @@ pub(super) fn actors(game: &crate::Game) -> Mesh {
             let (yaw, pitch) = crate::diver::angles(p, i, t, game.target());
             (yaw, pitch + 0.085 * game.kick())
         } else {
-            (DIR[i], 0.)
+            (gait.yaw, 0.)
         };
         m.yaw = yaw;
-        crate::diver::build(
-            &mut m,
-            i,
-            t,
-            !game.path.is_empty() && game.active == i,
-            elevation,
-        );
+        crate::diver::build(&mut m, i, t, gait, elevation);
 
         m.kind = 8.4;
         for j in 0..29 {
@@ -538,6 +533,7 @@ pub(super) fn actors(game: &crate::Game) -> Mesh {
         }
     }
     use crate::hostile::Species::*;
+    use crate::xeno::*;
     for (i, a) in game.aliens.iter().enumerate() {
         if a.hp == 0 {
             continue;
@@ -552,7 +548,7 @@ pub(super) fn actors(game: &crate::Game) -> Mesh {
         m.kind = if hit { 4.9 } else { 5. };
         m.yaw = a.yaw;
         match a.kind {
-            Siren => cuttlefish(&mut m, t),
+            Siren => siren(&mut m, t),
             Knifefin => knifefin(&mut m, t),
             Husk => husk(&mut m, t),
         }
@@ -606,106 +602,6 @@ pub(super) fn actors(game: &crate::Game) -> Mesh {
     }
     m
 }
-// Sweep a tapered mantle, with a travelling wave along the two fin margins.
-fn cuttlefish(m: &mut Mesh, t: f32) {
-    let skin = |a: f32, u: f32| {
-        let r = (1. - u * u).max(0.).sqrt() * (1. + 0.18 * u);
-        let fin = a.cos().abs().powi(18);
-        let wave = (10. * u + 4. * t).sin();
-        v(
-            a.cos() * r * (0.68 + fin * (0.39 + 0.08 * wave)),
-            0.55 * r * a.sin() + 0.18 * fin * r * wave - 0.28 * u + 0.11 * u * u,
-            u * 1.47 - 0.35,
-        )
-    };
-    let start = m.v.len() as u32;
-    for j in 0..=80 {
-        let u = j as f32 / 40. - 1.;
-        for i in 0..=80 {
-            let a = TAU * i as f32 / 80.;
-            let n = (skin(a + 0.01, u) - skin(a - 0.01, u))
-                .cross(skin(a, u + 0.001) - skin(a, u - 0.001))
-                .normalize_or_zero();
-            m.add(
-                skin(a, u),
-                n,
-                if a.sin().abs() < 0.27 {
-                    0x746088
-                } else {
-                    0x334260
-                },
-            );
-            let k = start + j * 81 + i;
-            if i * j > 0 {
-                m.i.extend([k - 82, k - 81, k, k, k - 1, k - 82]);
-            }
-        }
-    }
-    for j in 0..11 {
-        let point = |i: f32| {
-            let a = TAU * i / 60.;
-            let u = -0.91 + j as f32 * 0.161 + 0.103 * a.sin() + 0.023 * (a * 5. + t).cos();
-            skin(a, u)
-        };
-        for i in 0..60 {
-            let a = point(i as f32);
-            let b = point(i as f32 + 1.);
-            m.tube(a, b, 0.012 + 0.009 * (a.x * 6. + t).sin(), 0xff7135);
-            if i % 3 == 0 {
-                m.bead(a + Vec3::Z * 0.045, 0.014, 0xff8e43);
-            }
-        }
-    }
-    let head = v(0., -0.16, 0.87);
-    m.ball(head, v(0.61, 0.48, 0.53), 0x45405c, 22);
-    for s in [-1., 1.] {
-        let eye = head + v(0.48 * s, 0.062, 0.192);
-        let axis = v(0.77 * s, 0.10, 0.63);
-        m.ball(eye, Vec3::splat(0.224), 0x23233e, 14);
-        for (d, r, c) in [
-            (0.082, 0.173, 0xff7732),
-            (0.12, 0.142, 0x7bfaff),
-            (0.14, 0.132, 0x102436),
-        ] {
-            m.ball(eye + axis * d, Vec3::splat(r), c, 12);
-        }
-        m.bead(eye + axis * 0.255 + Vec3::Y * 0.052, 0.044, BLUE);
-        for i in 0..15 {
-            let a = i as f32 * 0.19;
-            m.bead(
-                head + v(s * 0.52 * a.cos(), 0.44 * a.sin(), 0.248),
-                0.046,
-                0xff6932,
-            );
-        }
-    }
-    for i in 0..10 {
-        let a = i as f32 * TAU / 10.;
-        let arm = |u: f32| {
-            let bend = u * 6. + t * 1.35 + a * 2.;
-            head + v(
-                a.cos() * (0.34 + 1.22 * u) + 0.26 * u * bend.sin(),
-                a.sin() * (0.29 + 0.58 * u) - u * (1.23 + 0.34 * a.sin()) + 0.35 * u * bend.cos(),
-                0.23 + u * (1.47 + 0.46 * (3. * a).sin()) + 0.41 * u * (bend + a).sin(),
-            )
-        };
-        for j in 0..36 {
-            let u = j as f32 / 36.;
-            let p = arm(u);
-            let q = arm(u + 1. / 36.);
-            let r = 0.114 * (1. - u) + 0.009;
-            m.pipe(p, q, r, r - 0.0028, 0x735c81, 10);
-            let edge = v(a.cos(), a.sin(), 0.);
-            if j % 3 == 0 {
-                m.bead(p + edge * r, r * 0.21, 0xff8144);
-            }
-            if j < 24 && j % 2 == 0 {
-                m.bead(p - edge * r, r * 0.39, 0xd3ae92);
-            }
-        }
-    }
-}
-
 // Each obstacle occupies one cell in the same rotated grid used by pathfinding.
 fn equipment(m: &mut Mesh, d: crate::campaign::Dive, t: f32) {
     let site = &crate::campaign::SITES[d.site];
@@ -762,124 +658,6 @@ fn equipment(m: &mut Mesh, d: crate::campaign::Dive, t: f32) {
     m.kind = 0.;
     m.origin = Vec3::ZERO;
     m.yaw = 0.;
-}
-
-// The knifefin's swept wings ripple from root to tip. Its ventral blades
-// fold forward during a charge.
-fn knifefin(m: &mut Mesh, t: f32) {
-    let glow = 0x62faff;
-    let skin = 0x164a57;
-    m.ball(Vec3::ZERO, v(0.33, 0.27, 0.83), skin, 12);
-    for side in [-1., 1.] {
-        let wing = |u: f32, b: f32| {
-            let y = 0.44 * u * (t * 4. - 3. * u - b).sin();
-            v(
-                side * (0.16 + 1.21 * u),
-                y + 0.11 * (b * 3.14).sin() * (1. - u),
-                0.59 - u * 1.1 - b * (1. - u) * 1.22,
-            )
-        };
-        for j in 0..16 {
-            let u = j as f32 / 16.;
-            let end = u + 1. / 16.;
-            for k in 0..7 {
-                let b = k as f32 / 7.;
-                let p = wing(u, b);
-                let q = wing(end, b);
-                let r = wing(end, b + 1. / 7.);
-                let s = wing(u, b + 1. / 7.);
-                let n = (q - p).cross(s - p).normalize_or_zero() * side;
-                let start = m.v.len() as u32;
-                for vert in [p, q, r, s] {
-                    m.add(vert, n, if k == 0 { 0x48b9ce } else { skin });
-                }
-                m.i.extend([start, start + 1, start + 2, start, start + 2, start + 3]);
-                if j % 4 == 0 {
-                    m.tube(p, s, 0.012, glow);
-                }
-            }
-            m.pipe(
-                wing(u, 0.),
-                wing(end, 0.),
-                0.046 * (1. - u),
-                0.046 * (1. - end),
-                glow,
-                7,
-            );
-        }
-        for j in 0..3 {
-            m.bead(v(0.215 * side, 0.064, 0.61 - j as f32 * 0.145), 0.056, glow);
-        }
-        m.pipe(
-            v(0.17 * side, -0.1, 0.31),
-            v(0.32 * side, -0.31, 1.18),
-            0.105,
-            0.004,
-            0xd4eef2,
-            8,
-        );
-    }
-    let mut last = v(0., 0., -0.58);
-    for i in 1..=18 {
-        let f = i as f32 / 18.;
-        let p = v(
-            0.21 * f * (t * 5. - 6. * f).sin(),
-            0.14 * f,
-            -0.58 - 1.19 * f,
-        );
-        m.pipe(
-            last,
-            p,
-            0.113 - 0.1 * f,
-            0.107 - 0.1 * f,
-            if i % 4 == 0 { glow } else { skin },
-            7,
-        );
-        last = p;
-    }
-}
-
-// Heavy, segmented pressure shell with paired arc emitters.
-fn husk(m: &mut Mesh, t: f32) {
-    let plate = 0x55436b;
-    let inner = 0x952b87;
-    let glow = 0xe28dff;
-    m.ball(Vec3::ZERO, v(0.57, 0.53, 0.54), inner, 10);
-    for j in 0..5 {
-        let u = j as f32 * 0.22;
-        m.ball(
-            v(0., 0.12 - u * 0.16, 0.31 - u),
-            v(0.62 - u * 0.24, 0.51 - u * 0.24, 0.225),
-            plate,
-            8,
-        );
-        m.bead(v(0., 0.64 - u * 0.4, 0.32 - u), 0.046, glow);
-    }
-    for side in [-1., 1.] {
-        for i in 0..3 {
-            let z = i as f32 * 0.37 - 0.44;
-            let knee = v(side * (0.8 + 0.08 * (t * 4. + i as f32).sin()), -0.32, z);
-            m.pipe(v(0.27 * side, -0.15, z), knee, 0.137, 0.092, plate, 8);
-            m.pipe(knee, v(side * 0.49, -0.94, z + 0.2), 0.1, 0.005, inner, 8);
-            m.bead(knee, 0.102, glow);
-        }
-        let claw = v(side * 0.71, 0.14 * (t * 2.).sin(), 0.67);
-        m.pipe(v(side * 0.41, 0.04, 0.14), claw, 0.163, 0.196, plate, 10);
-        m.ball(claw, v(0.21, 0.27, 0.27), plate, 9);
-        for s in [-1., 1.] {
-            m.pipe(
-                claw + Vec3::Y * s * 0.147,
-                claw + v(-side * 0.12, s * 0.074, 0.49),
-                0.13,
-                0.009,
-                inner,
-                8,
-            );
-        }
-        m.bead(claw + Vec3::Z * 0.26, 0.098, glow);
-    }
-    m.ball(v(0., 0.12, 0.53), v(0.35, 0.14, 0.092), DARK, 9);
-    m.ball(v(0., 0.12, 0.59), v(0.274, 0.067, 0.08), glow, 8);
 }
 
 fn attack(m: &mut Mesh, g: &crate::Game, s: crate::hostile::Strike) {

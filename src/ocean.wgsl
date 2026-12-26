@@ -90,6 +90,22 @@ fn luminance(c:vec3f)->f32{return dot(c,vec3f(.26,.63,.11));}
     let glint=(1.-radius*radius)*smoothstep(1.8,4.,dist)*exp(-dist*.083);
     return vec4f(vec3f(.005,.06,.085)+vec3f(.95,1.2,1.3)*glint*glint,1./o.pos.w);
  }
+ if o.k>8.5 && f.info.z<0. {
+    let screen=o.pos.xy/f.info.xy;
+    let q=(screen-vec2f(.75,.46))*vec2f(f.info.x/f.info.y,1.);
+    let shaft=q.x-.34*q.y+sin(t*.13)*.035;
+    let light=exp(-3.4*dot(q,q))*(.34+1.8*pow(1.-screen.y,3.));
+    let dust=vec2f(shaft,q.y*.22);
+    let beams=noise(dust*9.+t*.06)*.64+noise(dust*49.-t*.13)*.26+noise(dust*121.)*.1;
+    var color=vec3f(.002,.007,.014)+vec3f(.012,.166,.228)*light*(.27+beams*beams*2.9);
+    for(var i=0;i<3;i++){
+       let cell=q*(35.+39.*f32(i))+vec2f(-t*.17,t*(.45+.15*f32(i)));
+       let h=hash(floor(cell));
+       let r=length(fract(cell)-.5);
+       color+=vec3f(.45,.78,1.)*smoothstep(.94,1.,h)*exp(-r*r*166.)*(.3+light);
+    }
+    return vec4f(color,50.);
+ }
  if o.k>8.5 {
     let d=-v;
     let q=d.xz*2.6/max(.053,d.y+.105);
@@ -117,7 +133,7 @@ fn luminance(c:vec3f)->f32{return dot(c,vec3f(.26,.63,.11));}
  let rock=o.k>1.5 && o.k<2.5;
  let hull=o.k>2.5 && o.k<3.5;
  let reef=o.k>3.5 && o.k<4.5;
- let squid=o.k>4.5 && o.k<5.5;
+ let alien=o.k>4.5 && o.k<5.5;
  let suit=o.k>5.5 && o.k<7.5;
  if ground {
  let sand=sample_map(0,p.xz/6.,footprint/6.);
@@ -214,12 +230,24 @@ fn luminance(c:vec3f)->f32{return dot(c,vec3f(.26,.63,.11));}
  }
  if hull {col+=vec3f(.1,.17,.2)*max(n.y,0.)*vis;}
  col*=ao;
- if o.c.r>.99 && o.c.g>.78 || o.c.b>.99 && o.c.g>.92 || (squid && o.c.r>.98) {col=o.c*1.54;}
- if squid {
- let sheen=pow(max(dot(n,normalize(v+light)),0.),24.);
- col+=albedo*(.03+.34*noise(uv*76.))+fres*vec3f(.21,.46,.57)+sheen*.38;
- if o.c.r>.98 {col=vec3f(2.15,.58,.18)*(.76+.24*grain);}
+ if o.c.r>.99 && o.c.g>.78 || o.c.b>.99 && o.c.g>.92 || (alien && o.c.r>.98) {col=o.c*1.54;}
+ if alien {
+    let facets=noise(uv*67.)+.47*noise(uv*141.);
+    n=normalize(n+vec3f(facets-.75,grain-.5,.5-grain)*.12);
+    let rim=pow(1.-abs(dot(n,v)),2.);
+    let key=normalize(vec3f(-.54,.73,.33));
+    let edge=max(dot(n,key),0.);
+    let gloss=pow(max(dot(n,normalize(key+v)),0.),37.);
+    let back=pow(max(dot(n,normalize(vec3f(.85,.53,.05))),0.),6.);
+    col=albedo*(.21+.7*edge)*(.46+.55*facets)+vec3f(.29,.78,.92)*(rim*.42+gloss*.92+back*.38);
+    if f.info.z<0. {
+        let core=vec3f(.79*f.info.x/f.info.y-.34,.04*sin(t),.62);
+        col+=vec3f(1.,.116,.035)*exp(-distance(core,p)*2.85)*(.7+rim);
+        col*=.7+.3*vis;
+    }
+    if o.c.r>.98 || o.c.b>.99 {col=o.c*(1.86+.35*sin(4.*t+p.y*5.));}
  }
+ if f.info.z<0. {return vec4f(pow(max(col,vec3f(0.)),vec3f(2.2)),1./o.pos.w);}
  if ground {
  let pool=exp(-dot(p.xz-vec2f(-2.4,2.),p.xz-vec2f(-2.4,2.))*.043);
  col+=vec3f(.83,.89,.72)*ca*vis*(.17+.46*sunField+.49*pool)*ao;
@@ -231,10 +259,10 @@ fn luminance(c:vec3f)->f32{return dot(c,vec3f(.26,.63,.11));}
  if p.x>4. && p.z< -2. { col+=vec3f(.36,.28,.19)*albedo*smoothstep(0.,.65,n.z); }
  }
  let path=max(0.,dist-f.info.z+4.);
- let transmission=exp(-vec3f(.076,.049,.041)*path*select(1.,.44,suit || hull || squid));
+ let transmission=exp(-vec3f(.076,.049,.041)*path*select(1.,.44,suit || hull || alien));
  let haze=vec3f(.008,.293,.371)*(.74+.7*sunField);
  col=mix(haze,col,transmission);
- if squid && o.c.r>.98 {col+=vec3f(.38,.034,.01);}
+ if alien && o.c.r>.98 {col+=vec3f(.38,.034,.01);}
  // Integrate the illuminated water column along the view ray.
  var shafts=0.;
  for(var j=0;j<10;j++){
@@ -309,7 +337,7 @@ fn luminance(c:vec3f)->f32{return dot(c,vec3f(.26,.63,.11));}
     col+=vec3f(.29,.69,.79)*pow(beams,3.)*smoothstep(1.6,11.,dist)*smoothstep(-.18,.32,ray.y);
  }
  if o.k>7.5 {col=o.c*1.55;}
- if squid && o.k<4.95 {col+=f.goal.w*vec3f(1.,.4,.18);}
+ if alien && o.k<4.95 {col+=f.goal.w*vec3f(1.,.4,.18);}
  // Distinct water conditions around the wreck, hot vents and deep shelter.
  if f.start.w==1. {col*=vec3f(.73,.88,1.08);}
  if f.start.w==2. {col*=vec3f(1.13,1.,.79);}

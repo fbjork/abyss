@@ -226,8 +226,12 @@ pub struct Campaign {
     checkpoint: Option<PathBuf>,
     started: bool,
     error: bool,
+    muted: bool,
 }
 impl Campaign {
+    pub fn music_on(&self) -> bool {
+        matches!(self.screen, Title | Confirm) && !self.muted
+    }
     pub fn load() -> Self {
         let path = std::env::var_os("HOME")
             .map(PathBuf::from)
@@ -250,7 +254,7 @@ impl Campaign {
         }
         c
     }
-    fn fresh(checkpoint: Option<PathBuf>) -> Self {
+    pub(super) fn fresh(checkpoint: Option<PathBuf>) -> Self {
         Self {
             screen: Title,
             station: Station::default(),
@@ -259,6 +263,7 @@ impl Campaign {
             checkpoint,
             started: false,
             error: false,
+            muted: false,
         }
     }
     fn save(&mut self) {
@@ -373,6 +378,10 @@ impl Campaign {
     pub fn key(&mut self, g: &mut Game, k: K) -> bool {
         use Action as A;
         let a = match (self.screen, k) {
+            (Title, K::KeyM) => {
+                self.muted = !self.muted;
+                return false;
+            }
             (Title, K::Escape) => return true,
             (Title, K::Enter) => {
                 if self.started {
@@ -481,6 +490,18 @@ mod tests {
     use super::*;
     fn click(c: &mut Campaign, g: &mut Game, x: f32, y: f32) {
         c.click(g, vec2(x / 800. - 1., 1. - y / 450.), 16. / 9.);
+    }
+    #[test]
+    fn title_music_controls() {
+        let mut c = Campaign::fresh(None);
+        let mut g = Game::new();
+        assert!(c.music_on());
+        click(&mut c, &mut g, 300., 770.);
+        assert!(!c.music_on());
+        c.key(&mut g, K::KeyM);
+        assert!(c.music_on());
+        c.key(&mut g, K::Enter);
+        assert!(!c.music_on());
     }
     #[test]
     fn rescue_in_both_orders() {

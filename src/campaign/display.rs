@@ -49,6 +49,9 @@ fn pad(i: usize) -> [f32; 4] {
         140.,
     ]
 }
+fn music_hit(p: Vec2) -> bool {
+    (112.0..543.0).contains(&p.x) && (744.0..793.0).contains(&p.y)
+}
 fn scale(aspect: f32) -> Vec2 {
     let ratio = aspect * 9. / 16.;
     vec2((1. / ratio).min(1.), ratio.min(1.))
@@ -163,6 +166,10 @@ impl Campaign {
             return g.click(cursor, aspect);
         }
         let p = Self::pointer(cursor, aspect);
+        if self.screen == Title && music_hit(p) {
+            self.muted = !self.muted;
+            return;
+        }
         if let Some(b) = self.buttons().iter().find(|b| b.hit(p)) {
             self.act(b.action, g);
         }
@@ -174,14 +181,14 @@ impl Campaign {
         let p = Self::pointer(cursor, aspect);
         match self.screen {
             Title => {
-                for i in 0..100 {
+                for i in 0..160 {
                     u.rect(
-                        i as f32 * 16.,
+                        i as f32 * 10.,
                         0.,
-                        16.,
+                        10.,
                         900.,
                         DARK,
-                        (1. - i as f32 / 75.).clamp(0.08, 0.91),
+                        (1.16 - i as f32 / 78.).clamp(0., 0.76),
                     );
                 }
                 for j in 0..3 {
@@ -195,7 +202,30 @@ impl Campaign {
                         u.line(point(i as f32), point(i as f32 + 1.), 4., CYAN);
                     }
                 }
-                u.label(227., 198., 17., 16., "NEREID   DEEP SEA RESCUE", WHITE);
+                u.label(227., 198., 17., 16., "NEREID    390 M", WHITE);
+                u.rect(116., 739., 427., 1., STEEL, 1.);
+                for i in 0..27 {
+                    let h = if self.muted {
+                        2.
+                    } else {
+                        4. + 21.
+                            * (time * 3. + i as f32 * 0.41).sin().abs()
+                            * (i as f32 * 0.91).cos().abs()
+                    };
+                    u.rect(116. + i as f32 * 5., 772. - h * 0.5, 2., h, CYAN, 0.88);
+                }
+                u.label(
+                    280.,
+                    766.,
+                    13.,
+                    12.,
+                    if self.muted {
+                        "M   MUSIC OFF"
+                    } else {
+                        "M   MUSIC ON"
+                    },
+                    if music_hit(p) { WHITE } else { DIM },
+                );
                 // Large stencil lettering for the title.
                 let letters: [&[(f32, f32)]; 4] = [
                     &[(0., 106.), (34., 0.), (43., 0.), (77., 106.)],
@@ -349,6 +379,17 @@ impl Campaign {
             } else {
                 BLUE
             };
+            if self.screen == Title {
+                u.rect(x, y, w, h, if hover { CYAN } else { DARK }, 0.91);
+                u.rect(x, y, 4., h, if hover { WHITE } else { CYAN }, 1.);
+                u.rect(x, y + h - 1., w, 1., STEEL, 1.);
+                let ink = if hover { DARK } else { WHITE };
+                u.label(x + 30., y + 26., 20., 18., &b.text, ink);
+                let tip = vec2(x + w - 28., y + h * 0.5);
+                u.line(tip - vec2(10., 10.), tip, 3., ink);
+                u.line(tip + vec2(-10., 10.), tip, 3., ink);
+                continue;
+            }
             u.rect(x, y, w, h, fill, 1.);
             u.rect(x, y, 4., h, if b.primary { WHITE } else { CYAN }, 1.);
             u.label(

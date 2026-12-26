@@ -1,5 +1,8 @@
 mod campaign;
 mod hostile;
+mod motion;
+mod music;
+mod xeno;
 use campaign::{Campaign, Screen};
 mod combat;
 use combat::*;
@@ -97,6 +100,7 @@ impl Game {
             notice: None,
             shot: None,
             squad: std::array::from_fn(|i| Member {
+                gait: motion::Gait::new(DIR[i]),
                 cell: START[i],
                 pos: [
                     tile(-2, 3),
@@ -255,7 +259,9 @@ impl Game {
         self.tick_shot(dt);
         if let Some(&(x, y)) = self.path.front() {
             let delta = tile(x, y) - self.squad[self.active].pos;
-            if delta.length() <= dt * 3. {
+            let next = self.path.get(1).map(|&(a, b)| tile(a, b) - tile(x, y));
+            let step = self.squad[self.active].gait.advance(delta, next, dt);
+            if step >= delta.length() {
                 self.squad[self.active].pos = tile(x, y);
                 self.squad[self.active].cell = self.path.pop_front().unwrap();
                 if let Some(d) = &mut self.dive {
@@ -267,7 +273,7 @@ impl Game {
                     self.intercept();
                 }
             } else {
-                self.squad[self.active].pos += delta.normalize() * dt * 3.
+                self.squad[self.active].pos += delta.normalize() * step
             }
         }
     }
@@ -298,7 +304,18 @@ impl Game {
         menu: Option<&Campaign>,
         cursor: Vec2,
     ) {
-        let (vp, eye) = self.camera(w as f32 / h as f32);
+        let aspect = w as f32 / h as f32;
+        let title = menu.is_some_and(|c| matches!(c.screen, Screen::Title | Screen::Confirm));
+        let (vp, eye) = if title {
+            let eye = vec3(0., 0., 5.7);
+            (
+                Mat4::perspective_rh(0.55, aspect, 0.1, 95.)
+                    * Mat4::look_at_rh(eye, Vec3::ZERO, Vec3::Y),
+                eye,
+            )
+        } else {
+            self.camera(aspect)
+        };
         let sun = Mat4::orthographic_rh(-16., 16., -16., 16., 0.1, 70.)
             * Mat4::look_at_rh(vec3(0.36, 1., -0.47) * 30., Vec3::ZERO, Vec3::Y);
         let positions = self.squad.map(|u| u.pos);
@@ -309,12 +326,24 @@ impl Game {
         data.extend([
             w as f32,
             h as f32,
-            if self.aim { 5. } else { self.zoom },
+            if title {
+                -1.
+            } else if self.aim {
+                5.
+            } else {
+                self.zoom
+            },
             (self.ui && !self.aim) as i32 as f32,
         ]);
         for dir in [false, true] {
             for (i, p) in positions.into_iter().enumerate() {
-                let (l, d) = lamp(p, i, self.time, aimed.filter(|_| i == self.active));
+                let (l, d) = lamp(
+                    p,
+                    i,
+                    self.time,
+                    aimed.filter(|_| i == self.active),
+                    self.squad[i].gait,
+                );
                 data.extend(
                     if dir { d } else { l }
                         .extend(self.squad[i].life as f32)
@@ -342,7 +371,11 @@ impl Game {
                 return g.draw_ui(target, &data, &m);
             }
         }
-        let mut m = actors(self);
+        let mut m = if title {
+            xeno::portrait(self.time, aspect)
+        } else {
+            actors(self)
+        };
         self.effects(&mut m);
         let n = m.i.len() as u32;
         if self.aim {
@@ -354,7 +387,7 @@ impl Game {
         } else if self.ui {
             hud::overlay(&mut m, self, vp, w as f32 / h as f32)
         }
-        g.draw(target, &data, &m, n)
+        g.draw(target, &data, &m, n, !title)
     }
 }
 fn main() {
@@ -367,6 +400,55 @@ fn main() {
         ..Default::default()
     });
     let mut game = Game::new();
+    if std::env::args().any(|a| a == "--intro-tour") {
+        std::fs::create_dir_all("intro").unwrap();
+        music::preview();
+        let (w, h) = (960, 540);
+        let gpu = pollster::block_on(Gpu::new(&inst, None, w, h));
+        let tex = texture(&gpu.device, w, h, gpu.format, wgpu::TextureUsages::COPY_SRC);
+        let view = tex.create_view(&Default::default());
+        let title = Campaign::fresh(None);
+        game.aim = true;
+        game.ui = false;
+        for i in 0..60 {
+            game.time = i as f32 / 12.;
+            game.draw(&gpu, &view, w, h, Some(&title), Vec2::ZERO);
+            gpu.capture(&tex, w, h, &format!("intro/{i:03}.png"));
+        }
+        game = Game::new();
+        game.ui = false;
+        game.zoom = 12.;
+        game.pitch = 0.47;
+        game.goal = (1, 1);
+        game.go();
+        assert!(!game.path.is_empty());
+        for i in 60..120 {
+            game.render(&gpu, &view, w, h);
+            gpu.capture(&tex, w, h, &format!("intro/{i:03}.png"));
+            for _ in 0..5 {
+                game.update(1. / 60.);
+            }
+        }
+        assert!(game.path.is_empty());
+        return;
+    }
+    if std::env::args().any(|a| a == "--title") {
+        let (w, h) = (1920, 1080);
+        let gpu = pollster::block_on(Gpu::new(&inst, None, w, h));
+        let tex = texture(&gpu.device, w, h, gpu.format, wgpu::TextureUsages::COPY_SRC);
+        game.aim = true;
+        game.ui = false;
+        game.draw(
+            &gpu,
+            &tex.create_view(&Default::default()),
+            w,
+            h,
+            Some(&Campaign::fresh(None)),
+            Vec2::ZERO,
+        );
+        gpu.capture(&tex, w, h, "title.png");
+        return;
+    }
     let assault = std::env::args().any(|x| x == "--assault-tour");
     if assault || std::env::args().any(|x| x == "--campaign-preview") {
         campaign::preview(&inst, assault);
@@ -474,6 +556,7 @@ fn main() {
     let mut g = pollster::block_on(Gpu::new(&inst, Some(&surface), size.width, size.height));
     g.resize(&surface, size.width, size.height);
     win.request_redraw();
+    let music = music::Music::new();
     let mut last = Instant::now();
     let mut drag = false;
     let mut cursor = Vec2::ZERO;
@@ -545,6 +628,7 @@ fn main() {
                     }
                     WindowEvent::RedrawRequested if size.width > 0 && size.height > 0 => {
                         campaign.tick(&mut game, last.elapsed().as_secs_f32().min(0.1));
+                        music.set(campaign.music_on());
                         last = Instant::now();
                         match surface.get_current_texture() {
                             Ok(frame) => {
@@ -604,6 +688,30 @@ mod tests {
             g.goal = g.squad[g.active].cell;
             g.hover(uv, 1.5);
             assert_eq!(g.goal, (1, 2))
+        }
+    }
+    #[test]
+    fn each_diver_walks_and_keeps_the_last_heading() {
+        for (i, goal) in [(1, 1), (-1, 2), (2, 2), (0, -2)].into_iter().enumerate() {
+            let mut g = Game::new();
+            g.active = i;
+            g.goal = goal;
+            g.go();
+            let &(x, z) = g.path.iter().rev().nth(1).unwrap();
+            let heading = (tile(goal.0, goal.1) - tile(x, z)).normalize();
+            let mut walking = false;
+            for _ in 0..600 {
+                g.update(1. / 60.);
+                walking |= g.squad[i].gait.weight > 0.95;
+                if g.path.is_empty() {
+                    break;
+                }
+            }
+            let member = g.squad[i];
+            assert!(walking && g.path.is_empty());
+            assert_eq!(member.cell, goal);
+            assert_eq!(member.gait.weight, 0.);
+            assert!(heading.dot(Quat::from_rotation_y(member.gait.yaw) * Vec3::Z) > 0.999);
         }
     }
     #[test]

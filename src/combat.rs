@@ -6,6 +6,7 @@ pub const START: [Cell; 4] = [(-2, 3), (-2, 7), (3, 5), (-2, -5)];
 #[derive(Clone, Copy)]
 pub struct Member {
     pub pos: Vec3,
+    pub gait: crate::motion::Gait,
     pub cell: Cell,
     pub ap: i32,
     pub life: u8,

@@ -74,7 +74,7 @@ impl Alien {
                 z,
             ),
             hp: kind.health(),
-            yaw: -1.84,
+            yaw: -0.94,
             reacted: false,
         }
     }
@@ -411,8 +411,11 @@ mod tests {
             g.aliens[1].pos = tile(-1, 2) + Vec3::Y * 1.85;
             g.goal = (-2, 1);
             g.go();
-            for _ in 0..6 {
+            for _ in 0..20 {
                 g.update(0.1);
+                if g.strike.is_some() {
+                    break;
+                }
             }
             assert!(g.strike.is_some());
             assert_eq!(g.squad[0].cell, (-2, 2));

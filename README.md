@@ -14,6 +14,10 @@ cargo run --locked --release
 
 The first build downloads dependencies. The program prints adapter details to Terminal. The macOS build requests only Metal through wgpu. WGSL shaders translate to Metal Shading Language at runtime. The compiled executable is `target/release/abyss` and needs no external asset files.
 
+## Title screen
+
+The live Siren portrait opens with *Signal*, a 48-second original theme. Press **M** or click the waveform to toggle the music. It fades out when you enter the campaign. The game runs silently if no output device is available.
+
 ## Campaign
 
 Choose **New Campaign** or press Enter. Select Relay 07 on the trench chart, read Vega’s message and deploy. The map unlocks Keel Wreck and Glass Vents after the first dive. Recover both leads and build sonar to find the last site. Select any completed site to reread its crew log.
@@ -37,6 +41,8 @@ The game saves a single checkpoint in `~/.abyss-campaign` when you start a campa
 ## Diving
 
 Reach every gold escape pod and eliminate all attackers before the squad runs out of air. Walking through a pod’s tile rescues the crew. The first three dives have four turns each. The last has three. The air plant adds one turn per dive.
+
+Watch for the Siren’s burning central slit, the Knifefin’s three orbiting blades and the Husk’s suspended layers of shell.
 
 ![A Siren returning fire](counter.png)
 
@@ -78,6 +84,8 @@ When you end the turn, each surviving alien moves and attacks once, even if it a
 | R | Restart the current dive |
 | Esc in tactical view | Pause, resume or abort to map |
 
+Divers turn their heads and shoulders into bends before their hips follow. They slow down for tight turns, plant their boots in time with distance traveled and keep facing their last direction of travel. Lin stands to walk and kneels again on arrival.
+
 Each surviving diver has 12 AP per turn. Walking costs 1 AP per tile and shooting costs 4 AP. The central seven-by-seven movement area has blocked cells and entry paths for the three supporting divers. An amber path warns of a Knifefin ambush. A red preview exceeds the current diver’s AP. Wait until a move or shot finishes before changing divers.
 
 ![Shoulder camera](aim.png)
@@ -89,6 +97,8 @@ Harpoons track the selected target and deal one damage on impact. Player shots a
 ```sh
 cargo test --locked
 cargo run --locked --release -- --campaign-preview
+cargo run --locked --release -- --title
+cargo run --locked --release -- --intro-tour
 cargo run --locked --release -- --assault-tour
 cargo run --locked --release -- --capture
 cargo run --locked --release -- --aim
@@ -96,6 +106,12 @@ cargo run --locked --release -- --aim-preview
 cargo run --locked --release -- --combat-tour
 cargo run --locked --release -- --retina
 cargo run --locked --release -- --tour
+```
+
+Use `--title` for a 1080p title frame. The `--intro-tour` option renders the menu and a squad movement example with the in-game audio mixer. Encode the ten-second preview with
+
+```sh
+ffmpeg -framerate 12 -i intro/%03d.png -f f32le -ac 2 -ar 48000 -i intro/track.f32 -c:v libx264 -crf 16 -pix_fmt yuv420p -c:a aac -b:a 192k intro.mp4
 ```
 
 The campaign preview writes title.png, chart.png, base.png, counter.png, assault.png and dive*.png without touching your checkpoint. The assault tour records a shot and the ensuing alien turn from the final dive. Encode it with `ffmpeg -framerate 10 -i assault/%03d.png -c:v libx264 -crf 16 -pix_fmt yuv420p assault.mp4`. The standalone capture modes bypass the campaign for the original combat demo. Use `--aim` to write aim.png, or `--aim-preview` for all four shoulder cameras. The `--combat-tour` option renders an 84-frame encounter. To encode it at 12 fps, run
@@ -115,6 +131,7 @@ These modes use the same scene, renderer and shaders as the window. They advance
 ## Implementation and verification
 
 - `src/campaign.rs` manages checkpoints, progression, room placement and mission outcomes. `src/campaign/display.rs` draws menus and handles their hit targets.
+- `src/music.rs` loops the title music and handles fades. `src/xeno.rs` builds and animates all three aliens. `src/motion.rs` controls diver turns, stride and foot placement.
 - `src/hostile.rs` handles alien groups, target selection, movement, cover, reactions and attack timing.
 - `src/combat.rs` handles squad selection, shoulder framing, projectile timing, recoil and impacts.
 - `src/main.rs` handles input, camera projection, picking, pathfinding and movement.

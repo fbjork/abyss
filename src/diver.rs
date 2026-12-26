@@ -32,9 +32,23 @@ pub fn muzzle(p: Vec3, i: usize, t: f32, target: Vec3) -> Vec3 {
     p + Quat::from_rotation_y(yaw)
         * (chest(i, t) + stock() + Quat::from_rotation_x(-pitch) * Z * 1.23)
 }
-pub fn lamp(p: Vec3, i: usize, t: f32, target: Option<Vec3>) -> (Vec3, Vec3) {
-    let q = Quat::from_rotation_y(target.map_or(DIR[i], |a| angles(p, i, t, a).0));
-    let pos = p + q * (chest(i, t) + v(-0.146, 0.857, 0.438));
+pub fn lamp(
+    p: Vec3,
+    i: usize,
+    t: f32,
+    target: Option<Vec3>,
+    gait: crate::motion::Gait,
+) -> (Vec3, Vec3) {
+    let q = Quat::from_rotation_y(
+        target.map_or(gait.yaw + gait.twist + gait.look, |a| angles(p, i, t, a).0),
+    );
+    let body = if target.is_some() {
+        q
+    } else {
+        Quat::from_rotation_y(gait.yaw + gait.twist)
+    };
+    let pos =
+        p + body * (gait.offset(chest(i, t)) + v(0., 0.794, 0.222)) + q * v(-0.146, 0.063, 0.216);
     (
         pos,
         target.map_or_else(
@@ -279,40 +293,34 @@ fn pack(m: &mut Mesh, s: f32) {
         )
     }
 }
-pub fn build(m: &mut Mesh, i: usize, t: f32, walking: bool, elevation: f32) {
+pub fn build(m: &mut Mesh, i: usize, t: f32, gait: crate::motion::Gait, elevation: f32) {
     m.kind = 6.;
-    let root = chest(i, t);
+    let root = gait.offset(chest(i, t));
     for s in [-1., 1.] {
         let hip = root + X * s * 0.144;
-        let phase = t * 10.;
-        let stride = if walking {
-            phase.sin() * 0.29
-        } else {
-            [0.228, 0.327, 0.4, 0.31][i]
-        };
-        let lift = if walking {
-            (0.16 * phase.cos() * s).max(0.)
-        } else {
-            0.
-        };
-        let foot = v(s * 0.19, 0.15 + lift, -stride * s);
+        let foot = gait.foot(s, [0.228, 0.327, 0.4, 0.31][i]);
+        let span = foot - hip;
+        let forward = v(0., span.z, -span.y).normalize_or_zero();
+        let knee = hip
+            + span * 0.5
+            + forward
+                * (0.454f32.powi(2) - span.length_squared() * 0.25)
+                    .max(0.002)
+                    .sqrt();
         let knee = if i == 2 {
-            if s > 0. {
+            let rest = if s > 0. {
                 v(0.224, 0.141, 0.012)
             } else {
                 v(-0.2, 0.555, 0.449)
-            }
+            };
+            rest.lerp(knee, gait.weight)
         } else {
-            let span = foot - hip;
-            let perpendicular = v(0., span.z, -span.y).normalize();
-            hip + span * 0.5
-                + perpendicular
-                    * (0.454f32.powi(2) - span.length_squared() * 0.25)
-                        .max(0.002)
-                        .sqrt()
+            knee
         };
         leg(m, hip, knee, foot);
     }
+    let hips = m.yaw;
+    m.yaw += gait.twist;
     let origin = m.origin;
     m.origin += Quat::from_rotation_y(m.yaw) * root;
     m.ball(Vec3::ZERO, v(0.278, 0.181, 0.204), SUIT, 9);
@@ -338,6 +346,7 @@ pub fn build(m: &mut Mesh, i: usize, t: f32, walking: bool, elevation: f32) {
         vertex.p = pivot + lift * (vertex.p - pivot);
         vertex.n = lift * vertex.n;
     }
+    let helmet = m.v.len();
     let head = v(0., 0.794, 0.222);
     m.pipe(head - Y * 0.2, head - Y * 0.134, 0.231, 0.21, SEAL, 20);
     m.pipe(head - Y * 0.153, head - Y * 0.127, 0.224, 0.221, TRIM, 20);
@@ -426,6 +435,15 @@ pub fn build(m: &mut Mesh, i: usize, t: f32, walking: bool, elevation: f32) {
     m.tube(lamp - Z * 0.176, lamp, 0.063, SEAL);
     m.tube(lamp - Z * 0.04, lamp, 0.065, TRIM);
     m.bead(lamp, 0.048, 0xffffff);
+    if gait.look != 0. {
+        let pivot = m.origin + body * head;
+        let look = Quat::from_rotation_y(gait.look);
+        for vertex in &mut m.v[helmet..] {
+            vertex.p = pivot + look * (vertex.p - pivot);
+            vertex.n = look * vertex.n;
+        }
+    }
+    m.yaw = hips;
     m.origin = origin;
     m.kind = 0.;
 }

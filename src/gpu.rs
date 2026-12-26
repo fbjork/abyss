@@ -443,7 +443,7 @@ impl Gpu {
         }
         self.queue.submit([enc.finish()]);
     }
-    pub fn draw(&self, target: &TextureView, frame: &[f32], m: &Mesh, opaque: u32) {
+    pub fn draw(&self, target: &TextureView, frame: &[f32], m: &Mesh, opaque: u32, land: bool) {
         let mut enc = self.device.create_command_encoder(&Default::default());
         self.queue
             .write_buffer(&self.uniform, 0, bytemuck::cast_slice(frame));
@@ -494,7 +494,9 @@ impl Gpu {
             if !sh {
                 pass.set_bind_group(1, &self.map, &[])
             }
-            self.land.draw(&mut pass, self.land.len);
+            if land {
+                self.land.draw(&mut pass, self.land.len);
+            }
             self.dynamic
                 .draw(&mut pass, if sh { opaque } else { world });
         }
