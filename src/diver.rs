@@ -22,7 +22,7 @@ fn stock() -> Vec3 {
 }
 pub fn angles(p: Vec3, i: usize, t: f32, target: Vec3) -> (f32, f32) {
     let delta = target - p - chest(i, t);
-    let flat = delta.xz().length();
+    let flat = delta.xz().length().max(stock().x.abs());
     let yaw = delta.x.atan2(delta.z) - (stock().x / flat).asin();
     let range = (flat * flat - stock().x.powi(2)).sqrt() - stock().z;
     (yaw, (delta.y - stock().y).atan2(range))

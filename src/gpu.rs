@@ -1,5 +1,7 @@
 use crate::mesh::*;
 use wgpu::{util::DeviceExt, *};
+pub const MAX_VERTICES: usize = 360_000;
+pub const MAX_INDICES: usize = 1_600_000;
 const HDR: TextureFormat = TextureFormat::Rgba16Float;
 pub struct Gpu {
     finish: RenderPipeline,
@@ -367,8 +369,8 @@ impl Gpu {
         let dynamic = Batch::new(
             d,
             &Mesh {
-                v: vec![bytemuck::Zeroable::zeroed(); 240000],
-                i: vec![0; 1100000],
+                v: vec![bytemuck::Zeroable::zeroed(); MAX_VERTICES],
+                i: vec![0; MAX_INDICES],
                 ..Default::default()
             },
         );

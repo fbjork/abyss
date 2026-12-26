@@ -1,4 +1,5 @@
 mod campaign;
+mod hostile;
 use campaign::{Campaign, Screen};
 mod combat;
 use combat::*;
@@ -27,7 +28,10 @@ struct Game {
     squad: [Member; 4],
     active: usize,
     aim: bool,
-    hp: u8,
+    aliens: Vec<hostile::Alien>,
+    lock: usize,
+    strike: Option<hostile::Strike>,
+    notice: Option<(hostile::Strike, f32)>,
     shot: Option<Shot>,
     goal: Cell,
 
@@ -58,7 +62,10 @@ impl Game {
                     || self
                         .dive
                         .is_some_and(|d| campaign::SITES[d.site].blocked.contains(&next))
-                    || self.squad.iter().any(|unit| unit.cell == next)
+                    || self
+                        .squad
+                        .iter()
+                        .any(|unit| unit.life > 0 && unit.cell == next)
                     || ((next.0.abs() > 3 || next.1.abs() > 3)
                         && !matches!(
                             next,
@@ -84,7 +91,10 @@ impl Game {
             pitch: 0.48,
             active: 0,
             aim: false,
-            hp: HEALTH,
+            aliens: vec![hostile::Alien::new(hostile::Species::Siren, 6.88, -3.88)],
+            lock: 0,
+            strike: None,
+            notice: None,
             shot: None,
             squad: std::array::from_fn(|i| Member {
                 cell: START[i],
@@ -95,6 +105,7 @@ impl Game {
                     vec3(1.38, 0., -5.72),
                 ][i],
                 ap: 12,
+                life: 4,
             }),
             goal: (1, -3),
 
@@ -171,10 +182,43 @@ impl Game {
             return;
         }
         let vp = self.camera(aspect).0;
-        let center = vp.project_point3(self.target());
-        let radius = (vp.project_point3(self.target() + Vec3::Y).y - center.y).abs();
-        if self.hp > 0 && ((center.truncate() - cursor) * vec2(aspect, 1.)).length() < radius * 1.45
-        {
+        // Give rescue markers priority when a swimming enemy overlaps one.
+        let distance =
+            |p: Vec3| ((vp.project_point3(p).truncate() - cursor) * vec2(aspect, 1.)).length();
+        if let Some(d) = self.dive {
+            for (i, &(x, z)) in campaign::SITES[d.site].points.iter().enumerate() {
+                if d.found & (1 << i) == 0 && distance(tile(x, z)) < 0.045 {
+                    self.goal = (x, z);
+                    return self.go();
+                }
+            }
+        }
+        let mut best = f32::MAX;
+        for (i, a) in self.aliens.iter().enumerate() {
+            if a.hp == 0 {
+                continue;
+            }
+            let center = a.center(self.time);
+            let q = vp.project_point3(center);
+            let label = vec2(
+                (1. + q.x) * w * 0.5,
+                ((1. - q.y) * 450. - 88.).max(68.) + 20.,
+            );
+            if self.dive.is_some() && (pt - label).abs().cmple(vec2(63., 20.)).all() {
+                self.lock = i;
+                return self.toggle_aim();
+            }
+            let r = distance(center);
+            let radius = (vp.project_point3(center + Vec3::Y) - vp.project_point3(center))
+                .y
+                .abs()
+                .max(0.06);
+            if r < radius * 1.28 && r < best {
+                best = r;
+                self.lock = i;
+            }
+        }
+        if best < f32::MAX {
             self.toggle_aim()
         } else {
             self.hover(cursor, aspect);
@@ -183,10 +227,12 @@ impl Game {
     }
     fn next(&mut self) {
         if self.ready() {
-            self.turn += 1;
-            for u in &mut self.squad {
-                u.ap = 12
-            }
+            self.aim = false;
+            self.alien_turn(if self.dive.is_some() {
+                0
+            } else {
+                self.aliens.len()
+            });
         }
     }
     fn go(&mut self) {
@@ -201,6 +247,11 @@ impl Game {
     }
     fn update(&mut self, dt: f32) {
         self.time += dt;
+        let reacting = self.strike.is_some();
+        self.tick_strike(dt);
+        if reacting {
+            return;
+        }
         self.tick_shot(dt);
         if let Some(&(x, y)) = self.path.front() {
             let delta = tile(x, y) - self.squad[self.active].pos;
@@ -213,6 +264,7 @@ impl Game {
                             d.found |= 1 << i;
                         }
                     }
+                    self.intercept();
                 }
             } else {
                 self.squad[self.active].pos += delta.normalize() * dt * 3.
@@ -224,6 +276,7 @@ impl Game {
             K::Escape if self.aim => self.toggle_aim(),
             K::Tab => self.cycle(),
             K::KeyA => self.toggle_aim(),
+            K::KeyT if self.ready() => self.select_next(),
             K::KeyF | K::Enter => self.fire(),
 
             K::KeyH => self.ui = !self.ui,
@@ -262,7 +315,11 @@ impl Game {
         for dir in [false, true] {
             for (i, p) in positions.into_iter().enumerate() {
                 let (l, d) = lamp(p, i, self.time, aimed.filter(|_| i == self.active));
-                data.extend(if dir { d } else { l }.extend(0.).to_array())
+                data.extend(
+                    if dir { d } else { l }
+                        .extend(self.squad[i].life as f32)
+                        .to_array(),
+                )
             }
         }
         data.extend(
@@ -281,7 +338,7 @@ impl Game {
         if let Some(c) = menu {
             if matches!(c.screen, Screen::Base | Screen::Chart) {
                 let mut m = mesh::Mesh::default();
-                c.overlay(&mut m, cursor, aspect, self.time);
+                c.overlay(&mut m, cursor, aspect, self);
                 return g.draw_ui(target, &data, &m);
             }
         }
@@ -293,7 +350,7 @@ impl Game {
             m.block(eye, Vec3::new(42., 22., 42.), 0xffffff);
         }
         if let Some(c) = menu {
-            c.overlay(&mut m, cursor, aspect, self.time);
+            c.overlay(&mut m, cursor, aspect, self);
         } else if self.ui {
             hud::overlay(&mut m, self, vp, w as f32 / h as f32)
         }
@@ -310,8 +367,9 @@ fn main() {
         ..Default::default()
     });
     let mut game = Game::new();
-    if std::env::args().any(|x| x == "--campaign-preview") {
-        campaign::preview(&inst);
+    let assault = std::env::args().any(|x| x == "--assault-tour");
+    if assault || std::env::args().any(|x| x == "--campaign-preview") {
+        campaign::preview(&inst, assault);
         return;
     }
     let combat_tour = std::env::args().any(|x| x == "--combat-tour");
@@ -356,7 +414,7 @@ fn main() {
                 g.capture(&tex, w, h, &format!("combat/{frame:03}.png"));
                 game.update(1. / 12.);
             }
-            assert_eq!(game.hp, 0);
+            assert_eq!(game.threats(), 0);
             return;
         }
         if aim_capture {

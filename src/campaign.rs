@@ -19,9 +19,9 @@ pub const SITES: [Site;4] = [
         depth: 86,
         points: &[(1,-2)],
         pos: (412.,485.),
-        air: 3,
-        brief: "RELAY 07 IS BROADCASTING A LULLABY. MY SISTER SANG IT TO ME BEFORE HER SUB WENT DOWN. BRING BACK THE RECORDER.",
-        log: "THE RECORDING IS THREE HOURS OLD. MARA IS ALIVE. HER SIGNAL SPLITS AT THE WRECK AND THE VENTS.",
+        air: 4,
+        brief: "A SIREN IS MIMICKING MY SISTER AT THE RELAY. ALIENS ARE HUNTING THE REPAIR CREW. REACH THEIR POD AND KILL THE RAIDERS.",
+        log: "THE CREW HEARD MY SISTER MARA CALL FROM THE WRECK. THEN A SIREN REPEATED HER WORDS TO DRAW THEM OUT OF COVER.",
     },
     Site {
         blocked: &[(-1,1),(0,1),(1,1),(1,0)],
@@ -29,9 +29,9 @@ pub const SITES: [Site;4] = [
         depth: 162,
         points: &[(-2,1),(3,1)],
         pos: (604.,260.),
-        air: 2,
-        brief: "THE SUB LEFT TWO BLACK BOXES OUTSIDE THE RELAY. RECOVER BOTH BEFORE THE CURRENT TAKES THEM.",
-        log: "THE BOXES HELD A PASSENGER LIST AND A HEARTBEAT FOR EVERY NAME. ALL NINE MADE IT TO A PRESSURE SHELTER.",
+        air: 4,
+        brief: "HUSKS HAVE CUT THROUGH THE RESCUE SUB. TWO CREWS ARE SEALED INSIDE ESCAPE PODS. EXTRACT THEM AND STOP THE ATTACK.",
+        log: "BOTH CREWS ARE SAFE. THEIR DIVE LOG SHOWS NINE SURVIVORS INCLUDING MARA INSIDE A PRESSURE SHELTER.",
     },
     Site {
         blocked: &[(-2,0),(0,2),(2,0),(0,-2)],
@@ -39,9 +39,9 @@ pub const SITES: [Site;4] = [
         depth: 238,
         points: &[(-1,-2),(2,3)],
         pos: (705.,635.),
-        air: 2,
-        brief: "THE VENTS ARE SINGING BACK. SAMPLE BOTH HOT SPOTS SO WE CAN TELL A VOICE FROM AN ECHO.",
-        log: "THE CREATURES COPY EVERY SOUND THEY HEAR. A PAUSE BETWEEN NOTES GIVES US A BEARING TO A HIDDEN HATCH.",
+        air: 4,
+        brief: "KNIFEFINS ARE HERDING MINERS INTO THE HOT VENTS. REACH BOTH PODS BEFORE THEIR AIR RUNS OUT AND CLEAR THE PACK.",
+        log: "THE MINERS TRACKED THE PACK BACK TO A HIDDEN HATCH. THE ALIENS ARE ATTACKING THE LAST HUMAN SHELTER.",
     },
     Site {
         blocked: &[(-1,-1),(-1,0),(1,0),(1,1)],
@@ -49,9 +49,9 @@ pub const SITES: [Site;4] = [
         depth: 390,
         points: &[(-2,2),(2,-1),(0,-3)],
         pos: (914.,400.),
-        air: 1,
-        brief: "SONAR FOUND THE SHELTER. TRIP THREE RELEASES AND CLEAR THE GUARDIAN BEFORE THE LAST AIR TANK EMPTIES.",
-        log: "THE HATCH OPENS. NINE LIGHTS RISE TOWARD HOME. MARA TAKES MY HAND AND THE WHOLE TRENCH HUMS THE LAST NOTE.",
+        air: 3,
+        brief: "SONAR FOUND MARA. THE HUSKS ARE BREACHING HER SHELTER. FREE ALL THREE PODS AND WIPE OUT THE ASSAULT GROUP.",
+        log: "NINE LIGHTS RISE FROM THE SHELTER. MARA TAKES MY HAND. WE CUT THE RELAY BEFORE THE SIRENS CAN CALL ANOTHER CREW.",
     },
 ];
 #[derive(Clone, Copy)]
@@ -76,6 +76,7 @@ pub enum Screen {
     Paused,
     Report,
     Lost,
+    Wiped,
 }
 use Screen::*;
 const EMPTY: u8 = 0;
@@ -279,6 +280,7 @@ impl Campaign {
         }
         *g = Game::new();
         g.turn = 1;
+        g.aliens = hostile::wave(self.site);
         g.zoom = [23., 25., 24., 27.][self.site];
         g.yaw = [0., -0.48, 0.62, -0.23][self.site];
         g.pitch = [0.48, 0.76, 0.71, 0.88][self.site];
@@ -351,7 +353,9 @@ impl Campaign {
             Diving => {
                 g.update(dt);
                 let d = g.dive.unwrap();
-                if g.ready() && g.hp == 0 && d.complete() {
+                if g.living() == 0 && g.strike.is_none() {
+                    self.screen = Wiped;
+                } else if g.ready() && g.threats() == 0 && d.complete() {
                     self.station.alloy += self.reward();
                     self.station.done |= 1 << self.site;
                     self.screen = Report;
@@ -382,10 +386,10 @@ impl Campaign {
             (Chart, K::Enter) => A::Deploy,
             (Chart | Report, K::KeyB) => A::Base,
             (Chart, K::Tab) => A::Site((self.site + 1) % 4),
-            (Base, K::Escape | K::KeyM) | (Report | Lost, K::Enter | K::Escape) => A::Chart,
+            (Base, K::Escape | K::KeyM) | (Report | Lost | Wiped, K::Enter | K::Escape) => A::Chart,
             (Paused, K::Escape | K::Enter) => A::Resume,
             (Paused, K::KeyM) => A::Chart,
-            (Lost | Paused | Diving, K::KeyR) => A::Retry,
+            (Lost | Wiped | Paused | Diving, K::KeyR) => A::Retry,
             (Diving, K::Escape) if !g.aim => A::Pause,
             (Diving, _) => {
                 g.key(k);
@@ -398,8 +402,8 @@ impl Campaign {
     }
 }
 
-pub fn preview(inst: &wgpu::Instance) {
-    let (w, h) = (1600, 900);
+pub fn preview(inst: &wgpu::Instance, assault: bool) {
+    let (w, h) = if assault { (768, 432) } else { (1600, 900) };
     let gpu = pollster::block_on(Gpu::new(inst, None, w, h));
     let tex = texture(&gpu.device, w, h, gpu.format, wgpu::TextureUsages::COPY_SRC);
     let view = tex.create_view(&Default::default());
@@ -416,6 +420,25 @@ pub fn preview(inst: &wgpu::Instance) {
         );
         gpu.capture(&tex, w, h, name);
     };
+    if assault {
+        fs::create_dir_all("assault").unwrap();
+        c.station.done = 7;
+        c.station.rooms[1] = 4;
+        c.site = 3;
+        c.deploy(&mut g);
+        for frame in 0..104 {
+            match frame {
+                5 => g.toggle_aim(),
+                11 => g.fire(),
+                39 => g.next(),
+                _ => {}
+            }
+            shot(&format!("assault/{frame:03}.png"), &c, &g);
+            c.tick(&mut g, 0.1);
+        }
+        assert!(g.living() < 4 && g.turn == 2);
+        return;
+    }
     c.act(Action::Title, &mut g);
     shot("title.png", &c, &g);
     c.act(Action::New, &mut g);
@@ -437,6 +460,19 @@ pub fn preview(inst: &wgpu::Instance) {
         shot(&format!("dive-{i}.png"), &c, &g);
         g.toggle_aim();
         shot(&format!("dive-aim-{i}.png"), &c, &g);
+        if i == 3 {
+            g.fire();
+            c.tick(&mut g, 1.);
+            c.tick(&mut g, 0.92);
+            shot("counter.png", &c, &g);
+            c.tick(&mut g, 1.);
+            g.next();
+            for _ in 0..3 {
+                c.tick(&mut g, 1.7);
+            }
+            c.tick(&mut g, 1.22);
+            shot("assault.png", &c, &g);
+        }
     }
 }
 
@@ -484,18 +520,29 @@ mod tests {
                 }
                 assert!(g.dive.unwrap().complete());
                 assert_eq!(c.screen, Diving);
-                while g.active != 1 {
-                    c.key(&mut g, K::Tab);
-                }
-                c.key(&mut g, K::KeyA);
-                for shot in 0..4 {
-                    if shot == 3 {
-                        c.key(&mut g, K::Tab);
+                // Spend remaining AP on each contact, cycling to a fresh
+                // diver when necessary. Resolve every reaction before input.
+                for _ in 0..80 {
+                    if c.screen != Diving {
+                        break;
                     }
-                    c.key(&mut g, K::KeyF);
-                    c.tick(&mut g, 2.);
+                    if g.squad.iter().all(|u| u.life == 0 || u.ap < g.shot_cost()) {
+                        c.key(&mut g, K::Space);
+                    } else if g.squad[g.active].ap < g.shot_cost() {
+                        c.key(&mut g, K::Tab);
+                    } else {
+                        if !g.aim {
+                            c.key(&mut g, K::KeyA);
+                        }
+                        c.key(&mut g, K::KeyF);
+                    }
+                    for _ in 0..100 {
+                        c.tick(&mut g, 0.1);
+                        if g.ready() || c.screen != Diving {
+                            break;
+                        }
+                    }
                 }
-                assert_eq!(g.turn, 1);
                 assert_eq!(c.screen, Report, "site {i}");
                 c.tick(&mut g, 1.);
                 c.key(&mut g, K::Enter);
@@ -545,12 +592,15 @@ mod tests {
         c.key(&mut g, K::Escape);
         c.key(&mut g, K::Enter);
         c.key(&mut g, K::Enter);
-        assert_eq!(g.dive.unwrap().air, 4);
+        assert_eq!(g.dive.unwrap().air, 5);
         c.key(&mut g, K::Escape);
         c.tick(&mut g, 1.);
         assert_eq!(g.time, 0.);
         c.key(&mut g, K::Enter);
-        for _ in 0..4 {
+        for a in &mut g.aliens {
+            a.hp = 0;
+        }
+        for _ in 0..5 {
             c.key(&mut g, K::Space);
             c.tick(&mut g, 0.1);
         }
@@ -607,16 +657,78 @@ mod tests {
         c.deploy(&mut g);
         g.toggle_aim();
         for _ in 0..4 {
+            if !g.aim {
+                g.toggle_aim();
+            }
             g.fire();
+            c.tick(&mut g, 2.);
             c.tick(&mut g, 2.);
         }
         assert_eq!(g.squad[0].ap, 0);
-        assert_eq!(g.hp, 0);
+        assert_eq!(g.aliens[0].hp, 0);
         assert_eq!(c.screen, Diving);
         assert_eq!(c.reward(), 65);
         c.key(&mut g, K::Escape);
         c.key(&mut g, K::KeyM);
         assert_eq!(c.screen, Chart);
         assert_eq!(c.station.done, 0);
+    }
+
+    #[test]
+    fn all_waves_fit_dynamic_mesh_buffers() {
+        let mut c = Campaign::fresh(None);
+        let mut g = Game::new();
+        c.station.rooms[1] = 4;
+        let aspect = 16. / 9.;
+        for site in 0..4 {
+            c.station.done = (1 << site) - 1;
+            c.site = site;
+            c.deploy(&mut g);
+            for step in 0..3 {
+                if step == 1 {
+                    g.toggle_aim();
+                    g.fire();
+                    g.update(0.01);
+                }
+                if step == 2 {
+                    g.update(1.);
+                    g.update(1.1);
+                }
+                let mut m = actors(&g);
+                g.effects(&mut m);
+                if g.aim {
+                    m.kind = 9.;
+                    m.block(Vec3::ZERO, Vec3::splat(40.), 0xffffff);
+                }
+                hud::overlay(&mut m, &g, g.camera(aspect).0, aspect);
+                assert!(m.v.len() <= MAX_VERTICES && m.i.len() <= MAX_INDICES);
+                assert!(m.v.iter().all(|v| v.p.is_finite() && v.n.is_finite()));
+            }
+        }
+    }
+    #[test]
+    fn unopposed_attackers_can_eliminate_the_squad() {
+        let mut g = Game::new();
+        let mut c = Campaign::fresh(None);
+        c.station.done = 7;
+        c.station.rooms[1] = 4;
+        c.site = 3;
+        c.deploy(&mut g);
+        for _ in 0..3 {
+            c.key(&mut g, K::Space);
+            for _ in 0..80 {
+                c.tick(&mut g, 0.1);
+            }
+            if c.screen != Diving {
+                break;
+            }
+        }
+        assert_eq!(c.screen, Wiped);
+        assert_eq!(g.living(), 0);
+        assert_eq!(c.station.done, 7);
+        assert_eq!(c.station.alloy, 70);
+        c.key(&mut g, K::KeyR);
+        assert_eq!(g.living(), 4);
+        assert_eq!(g.threats(), 4);
     }
 }

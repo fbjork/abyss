@@ -1,6 +1,6 @@
 # ABYSS · The Ninth Bell
 
-Vega hears a familiar lullaby on a flooded relay. Lead four divers through a short rescue campaign, follow two leads in either order and use recovered alloy to expand Nereid Base. The game uses Rust and wgpu with Metal on macOS.
+An alien mimics the voice of Vega’s missing sister to lure a repair crew out of cover. Lead four divers through the attacks, rescue trapped crews and use recovered alloy to expand Nereid Base. The game uses Rust and wgpu with Metal on macOS.
 
 ![Start screen](title.png)
 
@@ -36,9 +36,27 @@ The game saves a single checkpoint in `~/.abyss-campaign` when you start a campa
 
 ## Diving
 
-Move onto every gold diamond and defeat the guardian before your air runs out. Walking through a marker counts. Air is shared across the squad and measured in turns. Switch divers to spend everyone's AP before ending a turn. The last dive has one turn of air without the air plant. Losing or aborting costs no alloy.
+Reach every gold escape pod and eliminate all attackers before the squad runs out of air. Walking through a pod’s tile rescues the crew. The first three dives have four turns each. The last has three. The air plant adds one turn per dive.
 
-![Tactical camera](relay.png)
+![A Siren returning fire](counter.png)
+
+### Surviving an attack
+
+Each diver starts with **4 HP**. The right panel shows health and remaining AP. At zero HP a diver dies, loses their remaining actions and drops out of the selection order for that dive. A squad wipe fails the mission. The next deployment or retry starts with a full team. Aborting or losing a mission costs no alloy.
+
+A **red exclamation mark** means the alien has a reaction available. The first hit it survives each round makes it move toward a firing position and counterattack the shooter if in range. A Knifefin can instead spend its reaction to intercept a diver passing within three metres. Counterattacks deal one less damage than regular attacks. The camera returns to the tactical view during a reaction.
+
+When you end the turn, each surviving alien moves and attacks once, even if it already countered. Aliens favor nearby and wounded divers. They swim over low obstacles and can circle around cover. A crate or site obstacle between the attacker and diver absorbs one point of ranged damage. This can block a counterattack entirely.
+
+| Attacker | HP | Regular attack | Tactic |
+| --- | ---: | --- | --- |
+| Siren | 4 | 2 damage within 11.5 m | Fires long-range bolts and seeks open angles |
+| Knifefin | 2 | 3 damage within 2.15 m | Rushes divers and ignores cover |
+| Husk | 3 | 2 damage within 5 m | Closes in slowly with paired emitters |
+
+![Squad under attack](assault.png)
+
+### Controls
 
 | Input | Action |
 | --- | --- |
@@ -46,31 +64,32 @@ Move onto every gold diamond and defeat the guardian before your air runs out. W
 | Tab / Enter on map | Select the next site / deploy |
 | B on map / M at base | Open base / return to map |
 | Esc on map / title | Return to title / quit |
-| --- | --- |
 | Right drag | Orbit and tilt |
 | Q / E | Rotate |
 | Scroll | Zoom |
-| A or click the alien | Aim over the selected diver’s shoulder |
+| A or click an alien or its label | Aim over the selected diver’s shoulder |
+| T | Cycle living targets in either view |
 | Left click, F or Enter while aiming | Fire one harpoon at the locked alien |
 | Tab or Next | Cycle Vega → Reef → Lin → Sato in either view |
 | A or Esc while aiming | Return to the tactical camera |
 | Hover, then left click a reachable tile | Preview a route, then move the selected diver |
-| Space or End Turn | Spend one turn of air and restore AP |
+| Space or End Turn | Resolve enemy actions, spend one turn of air and restore AP |
 | H | Toggle the overlay and movement controls |
 | R | Restart the current dive |
 | Esc in tactical view | Pause, resume or abort to map |
 
-Each diver has 12 AP per turn. Walking costs 1 AP per tile and shooting costs 4 AP. The central seven-by-seven movement area has blocked cells and entry paths for the three supporting divers. A red preview exceeds the current diver’s AP. Wait until a move or shot finishes before changing divers.
+Each surviving diver has 12 AP per turn. Walking costs 1 AP per tile and shooting costs 4 AP. The central seven-by-seven movement area has blocked cells and entry paths for the three supporting divers. An amber path warns of a Knifefin ambush. A red preview exceeds the current diver’s AP. Wait until a move or shot finishes before changing divers.
 
 ![Shoulder camera](aim.png)
 
-The reticle tracks the alien automatically. Four hits defeat the guardian. Try firing three shots as Vega, then press Tab and fire as Reef. Damage is applied when the harpoon arrives. The four missions share the station and reef environment. Obstacle layouts, guardian positions, objectives, lighting and air budgets vary. Shots are guaranteed hits. There are no cover checks, friendly fire or enemy attacks.
+Harpoons track the selected target and deal one damage on impact. Player shots always hit and cannot injure teammates. An alien killed by a shot cannot counter it. Switch shooters with Tab to avoid exposing a wounded diver to a fresh reaction. The four sites share the same station and reef with different hazards and enemy groups.
 
 ## Reproduce the preview
 
 ```sh
 cargo test --locked
 cargo run --locked --release -- --campaign-preview
+cargo run --locked --release -- --assault-tour
 cargo run --locked --release -- --capture
 cargo run --locked --release -- --aim
 cargo run --locked --release -- --aim-preview
@@ -79,7 +98,7 @@ cargo run --locked --release -- --retina
 cargo run --locked --release -- --tour
 ```
 
-The campaign preview writes title.png, chart.png, base.png and dive*.png without touching your checkpoint. The standalone capture modes bypass the campaign for the original combat demo. Use `--aim` to write aim.png, or `--aim-preview` for all four shoulder cameras. The `--combat-tour` option renders an 84-frame encounter. To encode it at 12 fps, run
+The campaign preview writes title.png, chart.png, base.png, counter.png, assault.png and dive*.png without touching your checkpoint. The assault tour records a shot and the ensuing alien turn from the final dive. Encode it with `ffmpeg -framerate 10 -i assault/%03d.png -c:v libx264 -crf 16 -pix_fmt yuv420p assault.mp4`. The standalone capture modes bypass the campaign for the original combat demo. Use `--aim` to write aim.png, or `--aim-preview` for all four shoulder cameras. The `--combat-tour` option renders an 84-frame encounter. To encode it at 12 fps, run
 
 ```sh
 ffmpeg -framerate 12 -i combat/%03d.png -c:v libx264 -crf 16 -pix_fmt yuv420p -movflags +faststart combat.mp4
@@ -96,6 +115,7 @@ These modes use the same scene, renderer and shaders as the window. They advance
 ## Implementation and verification
 
 - `src/campaign.rs` manages checkpoints, progression, room placement and mission outcomes. `src/campaign/display.rs` draws menus and handles their hit targets.
+- `src/hostile.rs` handles alien groups, target selection, movement, cover, reactions and attack timing.
 - `src/combat.rs` handles squad selection, shoulder framing, projectile timing, recoil and impacts.
 - `src/main.rs` handles input, camera projection, picking, pathfinding and movement.
 - `src/mesh.rs` and `src/world.rs` build the static reef and station and animate the divers, tentacles, particles and fish.

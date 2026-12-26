@@ -8,6 +8,7 @@ pub struct Member {
     pub pos: Vec3,
     pub cell: Cell,
     pub ap: i32,
+    pub life: u8,
 }
 #[derive(Clone, Copy)]
 pub struct Shot {
@@ -18,22 +19,19 @@ pub struct Shot {
 }
 impl Game {
     pub fn target(&self) -> Vec3 {
-        let (x, z) = [(6.88, -3.88), (-1.35, -3.85), (5.63, 1.66), (4.95, -3.55)]
-            [self.dive.map_or(0, |d| d.site)];
-        vec3(x, 2.23 + 0.18 * self.time.sin(), z)
+        self.aliens[self.lock].center(self.time)
     }
     pub fn ready(&self) -> bool {
-        self.path.is_empty() && self.shot.is_none()
+        self.path.is_empty() && self.shot.is_none() && self.strike.is_none() && self.living() > 0
     }
     pub fn cycle(&mut self) {
         if !self.ready() {
             return;
         }
-        self.active = (self.active + 1) % 4;
-        self.goal = self.squad[self.active].cell;
+        self.next_diver();
     }
     pub fn toggle_aim(&mut self) {
-        if self.ready() && (self.aim || self.hp > 0) {
+        if self.ready() && (self.aim || self.threats() > 0) {
             self.aim = !self.aim;
         }
     }
@@ -53,7 +51,12 @@ impl Game {
         let p = self.squad[self.active].pos;
         let head = p + diver::chest(self.active, 0.) + Vec3::Y * 0.794;
         let aim = self.target();
-        let forward = (aim - head).normalize();
+        let delta = aim - head;
+        let forward = if delta.xz().length() < 0.85 {
+            Vec3::Z
+        } else {
+            delta.normalize()
+        };
         let right = forward.cross(Vec3::Y).normalize();
         let eye = head + right * 0.973 - forward * 1.29 + Vec3::Y * 0.065;
         // Widen the lens at close range to keep the guardian and the rifle in frame.
@@ -71,19 +74,20 @@ impl Game {
     }
     pub fn fire(&mut self) {
         let unit = self.squad[self.active];
-        if !self.aim || !self.ready() || self.hp == 0 || unit.ap < self.shot_cost() {
+        if !self.aim || !self.ready() || self.threats() == 0 || unit.ap < self.shot_cost() {
             return;
         }
         let target = self.target();
         let from = diver::muzzle(unit.pos, self.active, self.time, target);
-        let dir = (target - from).normalize();
-        let end = target - dir * 0.53;
+        let dir = (target - from).normalize_or_zero();
+        let end = target - dir * (from.distance(target) * 0.5).min(0.53);
         self.squad[self.active].ap -= self.shot_cost();
+        self.notice = None;
         self.shot = Some(Shot {
             from,
             end,
             elapsed: 0.,
-            flight: from.distance(end) / 24.,
+            flight: (from.distance(end) / 24.).max(0.01),
         });
     }
     pub fn tick_shot(&mut self, dt: f32) {
@@ -91,13 +95,11 @@ impl Game {
             let before = s.elapsed;
             s.elapsed += dt;
             if before < s.flight && s.elapsed >= s.flight {
-                self.hp -= 1
+                self.aliens[self.lock].hp -= 1
             }
             if s.elapsed >= s.flight + 0.44 {
                 self.shot = None;
-                if self.hp == 0 {
-                    self.aim = false
-                }
+                self.after_shot();
             }
         }
     }
@@ -106,7 +108,7 @@ impl Game {
         m.origin = Vec3::ZERO;
         m.yaw = 0.;
         m.kind = 8.;
-        let dir = (s.end - s.from).normalize();
+        let dir = (s.end - s.from).normalize_or_zero();
         let t = s.elapsed - s.flight;
         if t < 0. {
             let tip = s.from.lerp(s.end, s.elapsed / s.flight);
@@ -190,9 +192,9 @@ mod tests {
             assert_eq!(g.active, 0);
             let flight = g.shot.unwrap().flight;
             g.update(flight * 0.8);
-            assert_eq!(g.hp, HEALTH - i);
+            assert_eq!(g.aliens[0].hp, HEALTH - i);
             g.update(flight * 0.25);
-            assert_eq!(g.hp, HEALTH - i - 1);
+            assert_eq!(g.aliens[0].hp, HEALTH - i - 1);
             g.update(0.6);
         }
         assert_eq!(g.squad[0].ap, 0);
@@ -202,7 +204,7 @@ mod tests {
         assert!(g.aim);
         g.fire();
         g.update(2.);
-        assert_eq!(g.hp, 0);
+        assert_eq!(g.aliens[0].hp, 0);
         assert!(!g.aim);
         assert_eq!(g.squad[1].ap, 8);
         g.toggle_aim();

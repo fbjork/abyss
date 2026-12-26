@@ -100,8 +100,16 @@ pub(super) fn overlay(m: &mut Mesh, g: &Game, vp: Mat4, aspect: f32) {
     let member = g.squad[g.active];
     let path = g.route();
     let ok = path.len() <= member.ap as usize;
-    let col = if ok { AQUA } else { 0xff7356 };
-    if !g.aim && g.path.is_empty() && !path.is_empty() {
+    let ambush =
+        ok && g.ready() && !g.aim && path.iter().any(|&(x, z)| g.ambusher(tile(x, z)).is_some());
+    let col = if !ok {
+        0xff7356
+    } else if ambush {
+        GOLD
+    } else {
+        AQUA
+    };
+    if !g.aim && g.ready() && !path.is_empty() {
         // Round the preview inside each cell. Movement still uses the exact tile centres.
         let mut p = member.pos;
         u.m.kind = 0.;
@@ -128,6 +136,10 @@ pub(super) fn overlay(m: &mut Mesh, g: &Game, vp: Mat4, aspect: f32) {
         let ndc = vp.project_point3(p);
         let x = (1. + ndc.x) * w * 0.5;
         let y = (1. - ndc.y) * 450.;
+        if ambush {
+            u.rect(x - 68., y - 94., 136., 30., INK, 0.95);
+            u.label(x - 57., y - 86., 12., 11., "AMBUSH RISK", GOLD);
+        }
         u.rect(x - 34., y - 63., 68., 31., INK, 0.89);
         u.rect(x - 34., y - 63., 68., 1., col, 1.);
         u.rect(x - 1., y - 32., 2., 21., col, 0.93);
@@ -158,10 +170,10 @@ pub(super) fn overlay(m: &mut Mesh, g: &Game, vp: Mat4, aspect: f32) {
         109.,
         11.,
         11.,
-        if g.hp == 0 {
+        if g.threats() == 0 {
             "AREA CLEAR"
         } else {
-            "CLEAR TARGET"
+            "KILL ALL ALIENS"
         },
         0xcee4ec,
     );
@@ -185,7 +197,7 @@ pub(super) fn overlay(m: &mut Mesh, g: &Game, vp: Mat4, aspect: f32) {
             147.,
             13.,
             11.,
-            &format!("NODES  {} OF {}", n, site.points.len()),
+            &format!("PODS  {} OF {}", n, site.points.len()),
             AQUA,
         );
         u.label(
@@ -212,34 +224,153 @@ pub(super) fn overlay(m: &mut Mesh, g: &Game, vp: Mat4, aspect: f32) {
                 }
                 u.rect(center.x - 4., center.y - 4., 8., 8., GOLD, 1.);
             }
-            let hint = if !d.complete() {
-                "MOVE TO GOLD DIAMONDS"
+            for (i, a) in g.aliens.iter().enumerate() {
+                if a.hp == 0 {
+                    continue;
+                }
+                let q = vp.project_point3(a.center(g.time));
+                let x = (1. + q.x) * w * 0.5;
+                let y = ((1. - q.y) * 450. - 88.).max(68.);
+                let color = if i == g.lock { GOLD } else { a.kind.color() };
+                u.rect(x - 63., y, 126., 40., INK, 0.89);
+                u.label(x - 54., y + 7., 12., 11., a.kind.name(), color);
+                if !a.reacted {
+                    u.rect(x + 41., y + 5., 5., 10., 0xff7956, 1.);
+                    u.rect(x + 41., y + 18., 5., 4., 0xff7956, 1.);
+                }
+                for j in 0..a.kind.health() {
+                    let size = 111. / a.kind.health() as f32;
+                    u.rect(
+                        x - 54. + size * j as f32,
+                        y + 26.,
+                        size - 3.,
+                        7.,
+                        if j < a.hp { 0xff6549 } else { 0x354a59 },
+                        1.,
+                    );
+                }
+            }
+        }
+        for (i, unit) in g.squad.iter().enumerate() {
+            let y = 82. + i as f32 * 35.;
+            let color = if unit.life == 0 {
+                0xff725c
+            } else if g.active == i {
+                AQUA
             } else {
-                "A   AIM     F   FIRE"
+                WHITE
             };
-            u.rect(w * 0.5 - 174., 30., 348., 46., INK, 0.85);
-            u.label(w * 0.5 - 145., 46., 14., 13., hint, GOLD);
+            u.rect(w - 214., y, 214., 33., INK, 0.82);
+            u.label(w - 202., y + 10., 13., 12., NAMES[i], color);
+            if unit.life == 0 {
+                u.label(w - 118., y + 10., 13., 12., "KIA", color);
+            } else {
+                for h in 0..4 {
+                    u.rect(
+                        w - 132. + 16. * h as f32,
+                        y + 11.,
+                        13.,
+                        10.,
+                        if h < unit.life { color } else { 0x43515b },
+                        1.,
+                    );
+                }
+                u.label(w - 47., y + 10., 12., 12., &format!("{:2}", unit.ap), WHITE);
+            }
+        }
+        let (message, color) = if let Some(s) = g.strike.or(g.notice.map(|n| n.0)) {
+            let a = g.aliens[s.attacker];
+            let name = NAMES[s.victim];
+            let text = if s.time < hostile::HIT {
+                format!(
+                    "{}   {} TO {}",
+                    if s.counter { "COUNTER" } else { "ENEMY TURN" },
+                    a.kind.name(),
+                    name
+                )
+            } else if g.squad[s.victim].life == 0 {
+                format!("{} KILLED BY {}", name, a.kind.name())
+            } else if s.damage == 0 && s.cover {
+                format!("{name}   COVER BLOCKED HIT")
+            } else if s.damage == 0 {
+                format!("{}   CLOSING IN", a.kind.name())
+            } else {
+                format!(
+                    "{name}   -{} HP  {}",
+                    s.damage,
+                    if s.cover { "COVER" } else { "" }
+                )
+            };
+            (text, 0xff8864)
+        } else if g.aim {
+            let a = g.aliens[g.lock];
+            (
+                format!(
+                    "{}    {}",
+                    a.kind.name(),
+                    if a.reacted {
+                        "REACTION SPENT"
+                    } else {
+                        "CAN COUNTER"
+                    }
+                ),
+                GOLD,
+            )
+        } else if !d.complete() {
+            ("RESCUE GOLD PODS".to_string(), GOLD)
+        } else {
+            (format!("{} ALIENS    A   AIM", g.threats()), GOLD)
+        };
+        let bw = message.len() as f32 * 13. + 44.;
+        u.rect((w - bw) * 0.5, 17., bw, 42., INK, 0.89);
+        u.label((w - bw) * 0.5 + 22., 31., 14., 13., &message, color);
+        if g.threats() > 0 {
+            u.rect(0., 228., 288., 58., INK, 0.82);
+            u.label(26., 238., 12., 10., "T   NEXT ALIEN", WHITE);
+            u.rect(26., 260., 4., 9., 0xff7956, 1.);
+            u.rect(26., 272., 4., 4., 0xff7956, 1.);
+            u.label(44., 263., 12., 10., "CAN COUNTER", 0xff8864);
+        }
+        if let Some(s) = g.strike {
+            let p = vp.project_point3(g.squad[s.victim].pos + Vec3::Y * 1.15);
+            let center = vec2((1. + p.x) * w * 0.5, (1. - p.y) * 450.);
+            for j in 0..24 {
+                let point =
+                    |a: f32| center + Vec2::from_angle(a * std::f32::consts::TAU / 24.) * 52.;
+                u.line(point(j as f32), point(j as f32 + 0.69), 3., 0xff643e);
+            }
         }
     }
     u.rect(20., 799., 334., 80., INK, 0.86);
     u.rect(20., 799., 4., 80., AQUA, 1.);
     u.label(46., 817., 16., 18., NAMES[g.active], WHITE);
-    u.label(46., 853., 10., 11., "AP", WHITE);
-    for j in 0..6 {
+    u.label(46., 853., 10., 11., "HP", WHITE);
+    for j in 0..4 {
         u.rect(
             82. + j as f32 * 23.,
             851.,
             19.,
             12.,
-            if j * 2 < member.ap { AQUA } else { 0x41606b },
+            if j < member.life { AQUA } else { 0x41606b },
             1.,
         )
     }
     u.label(246., 848., 15., 15., &format!("{:2} AP", member.ap), WHITE);
     u.rect(w - 176., 818., 153., 56., INK, 0.88);
     u.rect(w - 176., 818., 153., 2., GOLD, 1.);
-    u.label(w - 155., 839., 14., 14., "END TURN", GOLD);
-    if g.aim && g.hp > 0 {
+    u.label(
+        w - 155.,
+        839.,
+        14.,
+        14.,
+        if g.strike.is_some() {
+            "HOSTILE"
+        } else {
+            "END TURN"
+        },
+        GOLD,
+    );
+    if g.aim && g.aliens[g.lock].hp > 0 {
         let ndc = vp.project_point3(g.target());
         let point = vec2((1. + ndc.x) * w * 0.5, (1. - ndc.y) * 450.);
         let hit = g.impact() > 0.;
@@ -256,13 +387,18 @@ pub(super) fn overlay(m: &mut Mesh, g: &Game, vp: Mat4, aspect: f32) {
         }
         u.rect(point.x - 2., point.y - 2., 4., 4., WHITE, 1.);
         u.rect(point.x - 47., point.y - 126., 94., 15., INK, 0.8);
-        for i in 0..HEALTH {
+        let max_hp = g.aliens[g.lock].kind.health();
+        for i in 0..max_hp {
             u.rect(
-                point.x - 43. + 22. * i as f32,
+                point.x - 43. + 88. / max_hp as f32 * i as f32,
                 point.y - 122.,
-                19.,
+                88. / max_hp as f32 - 3.,
                 7.,
-                if i < g.hp { 0xff6949 } else { 0x364553 },
+                if i < g.aliens[g.lock].hp {
+                    0xff6949
+                } else {
+                    0x364553
+                },
                 1.,
             );
         }
@@ -276,7 +412,7 @@ pub(super) fn overlay(m: &mut Mesh, g: &Game, vp: Mat4, aspect: f32) {
             color,
         );
     }
-    if g.hp == 0 && g.dive.is_none() {
+    if g.threats() == 0 && g.dive.is_none() {
         u.rect(w * 0.5 - 151., 38., 302., 44., INK, 0.86);
         u.label(w * 0.5 - 126., 53., 13., 13., "TARGET DOWN   R RESET", AQUA);
     }
@@ -285,11 +421,11 @@ pub(super) fn overlay(m: &mut Mesh, g: &Game, vp: Mat4, aspect: f32) {
         u.rect(x, 818., 184., 56., INK, 0.88);
         u.rect(x, 818., 184., 2., AQUA, 1.);
         u.label(x + 21., 840., 13., 12., "TAB   NEXT", WHITE);
-        let enabled = g.ready() && g.hp > 0 && (!g.aim || member.ap >= g.shot_cost());
+        let enabled = g.ready() && g.threats() > 0 && (!g.aim || member.ap >= g.shot_cost());
         let color = if enabled { GOLD } else { 0x95a4ab };
         u.rect(x + 192., 818., 192., 56., INK, 0.88);
         u.rect(x + 192., 818., 192., 2., color, 1.);
-        let action = if g.hp == 0 {
+        let action = if g.threats() == 0 {
             "AREA CLEAR"
         } else if !g.aim {
             "A   AIM"

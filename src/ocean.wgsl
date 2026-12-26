@@ -132,7 +132,7 @@ fn luminance(c:vec3f)->f32{return dot(c,vec3f(.26,.63,.11));}
  rough=surface.w;
  ao=.38+.62*base.a;
  let g=grid(p.xz);
- for(var i=0;i<4;i++){let r=distance(p.xz,f.lights[i].xz-f.dirs[i].xz*.44);ao*=.24+.76*smoothstep(.14,.87,r);}
+ for(var i=0;i<4;i++){if f.lights[i].w<.5 {continue;}let r=distance(p.xz,f.lights[i].xz-f.dirs[i].xz*.44);ao*=.24+.76*smoothstep(.14,.87,r);}
  var d=length(max(abs(g)-vec2f(.86,.61),vec2f(0)));
  d=min(d,length(max(abs(g-vec2f(4,3))-vec2f(.86,.61),vec2f(0))));
  d=min(d,length(max(abs(g+vec2f(3,4))-vec2f(.86,.61),vec2f(0))));
@@ -246,6 +246,7 @@ fn luminance(c:vec3f)->f32{return dot(c,vec3f(.26,.63,.11));}
  col+=vec3f(.002,.047,.052)*shafts*smoothstep(-2.,8.,path+p.y);
  // Closest approach to each helmet light, clipped at the opaque surface.
  for(var i=0;i<4;i++){
+ if f.lights[i].w<.5 {continue;}
  let r=p-f.lights[i].xyz;let b=f.dirs[i].xyz;
  let vb=dot(v,b);let along=clamp((dot(r,b)-dot(r,v)*vb)/max(.01,1.-vb*vb),0.,4.);
  let delta=r-b*along;let offset=delta+v*clamp(-dot(v,delta),0.,dist);
@@ -308,7 +309,7 @@ fn luminance(c:vec3f)->f32{return dot(c,vec3f(.26,.63,.11));}
     col+=vec3f(.29,.69,.79)*pow(beams,3.)*smoothstep(1.6,11.,dist)*smoothstep(-.18,.32,ray.y);
  }
  if o.k>7.5 {col=o.c*1.55;}
- if squid {col+=f.goal.w*vec3f(1.,.4,.18);}
+ if squid && o.k<4.95 {col+=f.goal.w*vec3f(1.,.4,.18);}
  // Distinct water conditions around the wreck, hot vents and deep shelter.
  if f.start.w==1. {col*=vec3f(.73,.88,1.08);}
  if f.start.w==2. {col*=vec3f(1.13,1.,.79);}

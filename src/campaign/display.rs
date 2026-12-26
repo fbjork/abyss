@@ -144,7 +144,7 @@ impl Campaign {
             _ => {
                 let (first, second) = match self.screen {
                     Paused => (("RESUME", A::Resume), ("ABORT TO MAP", A::Chart)),
-                    Lost => (("RETRY", A::Retry), ("RETURN TO MAP", A::Chart)),
+                    Lost | Wiped => (("RETRY", A::Retry), ("RETURN TO MAP", A::Chart)),
                     Confirm => (("REPLACE SAVE", A::New), ("CANCEL", A::Title)),
                     _ => (("RETURN TO MAP", A::Chart), ("BASE", A::Base)),
                 };
@@ -167,7 +167,8 @@ impl Campaign {
             self.act(b.action, g);
         }
     }
-    pub fn overlay(&self, m: &mut Mesh, cursor: Vec2, aspect: f32, time: f32) {
+    pub fn overlay(&self, m: &mut Mesh, cursor: Vec2, aspect: f32, game: &Game) {
+        let time = game.time;
         let start = m.v.len();
         let u = &mut Panel { m, w: 1600. };
         let p = Self::pointer(cursor, aspect);
@@ -301,12 +302,28 @@ impl Campaign {
                 let (title,body)=match self.screen{
                     Paused=>("DIVE PAUSED","RESUME THE DIVE OR ABORT TO CHANGE YOUR LOADOUT. PRESS R TO RESTART THIS DIVE."),
                     Confirm=>("NEW CAMPAIGN","STARTING AGAIN REPLACES THE PREVIOUS CAMPAIGN AND ALL BASE MODULES."),
+                    Wiped=>("SQUAD LOST","NO DIVERS SURVIVED THE ASSAULT. USE CRATES TO REDUCE RANGED DAMAGE AND KILL KNIFEFINS BEFORE THEY CLOSE."),
                     Lost=>("OUT OF AIR","THE TEAM SURFACED EMPTY HANDED. TRY SPLITTING THE ROUTE BETWEEN DIVERS OR BUILD AN AIR PLANT."),
-                    _=>(if self.station.done==15{"ALL NINE HOME"}else{"SIGNAL RECOVERED"},SITES[self.site].log)
+                    _=>(if self.station.done==15{"ALL NINE HOME"}else{"CREW RESCUED"},SITES[self.site].log)
                 };
                 u.label(419., 237., 16., 17., "NEREID    CREW LOG", CYAN);
                 u.label(419., 300., 34., 36., title, WHITE);
                 paragraph(u, 419., 390., 56, body);
+                if matches!(self.screen, Report | Lost | Wiped) {
+                    let losses = game
+                        .squad
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, u)| u.life == 0)
+                        .map(|(i, _)| NAMES[i])
+                        .collect::<Vec<_>>();
+                    let (status, color) = if losses.is_empty() {
+                        ("ALL DIVERS ALIVE".to_owned(), CYAN)
+                    } else {
+                        (format!("KIA   {}", losses.join("   ")), 0xff8864)
+                    };
+                    u.label(419., 493., 15., 14., &status, color);
+                }
                 if self.screen == Report {
                     u.label(
                         419.,
@@ -466,13 +483,20 @@ impl Campaign {
                 15.,
                 13.,
                 &format!(
-                    "VISIT {} GOLD NODE{}",
+                    "SAVE {} CREW POD{}",
                     s.points.len(),
                     if s.points.len() == 1 { "" } else { "S" }
                 ),
                 WHITE,
             );
-            u.label(1102., 650., 15., 13., "CLEAR THE GUARDIAN", WHITE);
+            u.label(
+                1102.,
+                650.,
+                15.,
+                13.,
+                &format!("KILL {} ALIENS", hostile::wave(self.site).len()),
+                WHITE,
+            );
             u.label(
                 1102.,
                 687.,
