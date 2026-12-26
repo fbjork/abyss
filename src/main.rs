@@ -1,5 +1,7 @@
+mod diver;
 mod gpu;
 mod hud;
+mod materials;
 mod mesh;
 mod world;
 use glam::*;
@@ -120,8 +122,8 @@ impl Game {
         let positions = [
             self.pos,
             vec3(-6.15, 0., 4.1),
-            vec3(0.38, 0., 5.38),
-            vec3(1.23, 0., -5.72),
+            vec3(-0.16, 0., 5.65),
+            vec3(1.38, 0., -5.72),
         ];
         let mut data = vp.to_cols_array().to_vec();
         data.extend(sun.to_cols_array());
@@ -129,7 +131,7 @@ impl Game {
         data.extend([w as f32, h as f32, self.zoom, self.ui as i32 as f32]);
         for dir in [false, true] {
             for (i, p) in positions.into_iter().enumerate() {
-                let (l, d) = lamp(p, i);
+                let (l, d) = lamp(p, i, self.time);
                 data.extend(if dir { d } else { l }.extend(0.).to_array())
             }
         }
@@ -154,9 +156,21 @@ fn main() {
     });
     let mut game = Game::new();
     let tour = std::env::args().any(|x| x == "--tour");
-    if tour || std::env::args().any(|x| x == "--capture") {
-        let (w, h) = if tour { (960, 540) } else { (1920, 1080) };
+    let retina = std::env::args().any(|x| x == "--retina");
+    if tour || retina || std::env::args().any(|x| x == "--capture") {
+        let (w, h) = if tour {
+            (960, 540)
+        } else if retina {
+            (2560, 1440)
+        } else {
+            (1920, 1080)
+        };
         let g = pollster::block_on(Gpu::new(&inst, None, w, h));
+        assert_eq!(
+            g.size(),
+            (w, h),
+            "Capture exceeds this adapter’s maximum resolution"
+        );
         let tex = texture(&g.device, w, h, g.format, wgpu::TextureUsages::COPY_SRC);
         let view = tex.create_view(&Default::default());
         if tour {
@@ -174,7 +188,11 @@ fn main() {
             let name = if tour {
                 format!("tour/{i:03}.png")
             } else {
-                "relay.png".into()
+                if retina {
+                    "retina.png".into()
+                } else {
+                    "relay.png".into()
+                }
             };
             g.capture(&tex, w, h, &name);
             game.update(1. / 24.);
@@ -204,7 +222,7 @@ fn main() {
                     WindowEvent::CloseRequested => el.exit(),
                     WindowEvent::Resized(s) => {
                         size = s;
-                        if size.width * size.height > 0 {
+                        if size.width > 0 && size.height > 0 {
                             g.resize(&surface, size.width, size.height);
                             win.request_redraw()
                         }
@@ -267,7 +285,7 @@ fn main() {
                         }
                         cursor = uv
                     }
-                    WindowEvent::RedrawRequested if size.width * size.height > 0 => {
+                    WindowEvent::RedrawRequested if size.width > 0 && size.height > 0 => {
                         game.update(last.elapsed().as_secs_f32().min(0.1));
                         last = Instant::now();
                         match surface.get_current_texture() {
@@ -275,8 +293,8 @@ fn main() {
                                 game.render(
                                     &g,
                                     &frame.texture.create_view(&Default::default()),
-                                    size.width,
-                                    size.height,
+                                    g.size().0,
+                                    g.size().1,
                                 );
                                 frame.present()
                             }

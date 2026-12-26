@@ -8,7 +8,7 @@ pub struct Gpu {
     globals: BindGroup,
     map: BindGroup,
     uniform: Buffer,
-    depth: TextureView,
+    scene: SceneTargets,
     light: TextureView,
     land: Batch,
     dynamic: Batch,
@@ -66,6 +66,67 @@ fn depth(d: &Device, w: u32, h: u32) -> TextureView {
     )
     .create_view(&Default::default())
 }
+// winit reports physical pixels. Preserve the aspect ratio if a display spans
+// more pixels than the adapter supports, and never allocate an empty attachment.
+fn drawable(w: u32, h: u32, limit: u32) -> (u32, u32) {
+    let scale = (limit as f64 / w.max(h).max(1) as f64).min(1.);
+    let fit = |value: u32| ((value as f64 * scale).round() as u32).max(1);
+    (fit(w), fit(h))
+}
+fn device_limits(supported: Limits) -> Limits {
+    Limits::downlevel_defaults().using_resolution(supported)
+}
+
+struct SceneTargets {
+    size: (u32, u32),
+    samples: u32,
+    color: Option<TextureView>,
+    depth: TextureView,
+}
+impl SceneTargets {
+    fn new(d: &Device, w: u32, h: u32, format: TextureFormat, samples: u32) -> Self {
+        let size = drawable(w, h, d.limits().max_texture_dimension_2d);
+        let attachment = |format| {
+            d.create_texture(&TextureDescriptor {
+                label: Some("Scene attachment"),
+                size: Extent3d {
+                    width: size.0,
+                    height: size.1,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: samples,
+                dimension: TextureDimension::D2,
+                format,
+                usage: TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            })
+            .create_view(&Default::default())
+        };
+        Self {
+            size,
+            samples,
+            color: (samples > 1).then(|| attachment(format)),
+            depth: attachment(TextureFormat::Depth24Plus),
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn retina_and_resize() {
+        let limits = device_limits(Limits {
+            max_texture_dimension_2d: 16384,
+            ..Limits::default()
+        });
+        for (w, h) in [(2560, 1440), (5120, 2880), (2880, 5120)] {
+            assert_eq!(drawable(w, h, limits.max_texture_dimension_2d), (w, h));
+        }
+        assert_eq!(drawable(2560, 1440, 2048), (2048, 1152));
+        assert_eq!(drawable(0, 0, 2048), (1, 1));
+    }
+}
 impl Gpu {
     pub async fn new(inst: &Instance, surface: Option<&Surface<'_>>, w: u32, h: u32) -> Self {
         let adapter = inst
@@ -79,7 +140,7 @@ impl Gpu {
         let (device, queue) = adapter
             .request_device(
                 &DeviceDescriptor {
-                    required_limits: Limits::downlevel_defaults(),
+                    required_limits: device_limits(adapter.limits()),
                     ..Default::default()
                 },
                 None,
@@ -96,6 +157,17 @@ impl Gpu {
                     .unwrap()
             })
             .unwrap_or(TextureFormat::Rgba8UnormSrgb);
+        let supports_msaa = |fmt| {
+            adapter
+                .get_texture_format_features(fmt)
+                .flags
+                .contains(TextureFormatFeatureFlags::MULTISAMPLE_X4)
+        };
+        let samples = if supports_msaa(format) && supports_msaa(TextureFormat::Depth24Plus) {
+            4
+        } else {
+            1
+        };
         let module = d.create_shader_module(include_wgsl!("ocean.wgsl"));
         let uniform = d.create_buffer(&BufferDescriptor {
             size: 320,
@@ -130,6 +202,12 @@ impl Gpu {
                 multisampled: false,
             },
             BindingType::Sampler(SamplerBindingType::Comparison),
+            BindingType::Texture {
+                sample_type: TextureSampleType::Float { filterable: true },
+                view_dimension: TextureViewDimension::D2Array,
+                multisampled: false,
+            },
+            BindingType::Sampler(SamplerBindingType::Filtering),
         ]);
         let light = depth(d, 2048, 2048);
         let sampler = d.create_sampler(&SamplerDescriptor {
@@ -146,6 +224,15 @@ impl Gpu {
                 resource: uniform.as_entire_binding(),
             }],
         });
+        let materials = crate::materials::upload(d, &queue);
+        let repeat = d.create_sampler(&SamplerDescriptor {
+            address_mode_u: AddressMode::Repeat,
+            address_mode_v: AddressMode::Repeat,
+            mag_filter: FilterMode::Linear,
+            min_filter: FilterMode::Linear,
+            mipmap_filter: FilterMode::Linear,
+            ..Default::default()
+        });
         let map = d.create_bind_group(&BindGroupDescriptor {
             label: None,
             layout: &b,
@@ -157,6 +244,14 @@ impl Gpu {
                 BindGroupEntry {
                     binding: 1,
                     resource: BindingResource::Sampler(&sampler),
+                },
+                BindGroupEntry {
+                    binding: 2,
+                    resource: BindingResource::TextureView(&materials),
+                },
+                BindGroupEntry {
+                    binding: 3,
+                    resource: BindingResource::Sampler(&repeat),
                 },
             ],
         });
@@ -172,21 +267,56 @@ impl Gpu {
                 blend: Some(BlendState::ALPHA_BLENDING),
                 write_mask: ColorWrites::ALL,
             })];
-            d.create_render_pipeline(&RenderPipelineDescriptor{label:None,layout:Some(&layout),vertex:VertexState{module:&module,entry_point:if is_shadow{"shadow"}else{"vs"},buffers:&[VertexBufferLayout{array_stride:std::mem::size_of::<Vertex>()as u64,step_mode:VertexStepMode::Vertex,attributes:&vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32]}]},fragment:(!is_shadow).then_some(FragmentState{module:&module,entry_point:"fs",targets:&targets}),primitive:Default::default(),depth_stencil:Some(DepthStencilState{format:TextureFormat::Depth32Float,depth_write_enabled:true,depth_compare:CompareFunction::LessEqual,stencil:Default::default(),bias:Default::default()}),multisample:Default::default(),multiview:None})
+            let attributes = vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32];
+            d.create_render_pipeline(&RenderPipelineDescriptor {
+                label: Some(if is_shadow { "Shadow" } else { "Scene" }),
+                layout: Some(&layout),
+                vertex: VertexState {
+                    module: &module,
+                    entry_point: if is_shadow { "shadow" } else { "vs" },
+                    buffers: &[VertexBufferLayout {
+                        array_stride: std::mem::size_of::<Vertex>() as u64,
+                        step_mode: VertexStepMode::Vertex,
+                        attributes: &attributes,
+                    }],
+                },
+                fragment: (!is_shadow).then_some(FragmentState {
+                    module: &module,
+                    entry_point: "fs",
+                    targets: &targets,
+                }),
+                primitive: Default::default(),
+                depth_stencil: Some(DepthStencilState {
+                    format: if is_shadow {
+                        TextureFormat::Depth32Float
+                    } else {
+                        TextureFormat::Depth24Plus
+                    },
+                    depth_write_enabled: true,
+                    depth_compare: CompareFunction::LessEqual,
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: MultisampleState {
+                    count: if is_shadow { 1 } else { samples },
+                    ..Default::default()
+                },
+                multiview: None,
+            })
         };
         let land = Batch::new(d, &crate::world::landscape());
         let dynamic = Batch::new(
             d,
             &Mesh {
-                v: vec![bytemuck::Zeroable::zeroed(); 150000],
-                i: vec![0; 600000],
+                v: vec![bytemuck::Zeroable::zeroed(); 240000],
+                i: vec![0; 1100000],
                 ..Default::default()
             },
         );
         Self {
             pipeline: pipeline(false),
             shadow: pipeline(true),
-            depth: depth(d, w, h),
+            scene: SceneTargets::new(d, w, h, format, samples),
             light,
             device,
             queue,
@@ -199,7 +329,13 @@ impl Gpu {
         }
     }
     pub fn resize(&mut self, s: &Surface, w: u32, h: u32) {
-        self.depth = depth(&self.device, w, h);
+        if w == 0 || h == 0 {
+            return;
+        }
+        let (w, h) = drawable(w, h, self.device.limits().max_texture_dimension_2d);
+        if (w, h) != self.scene.size {
+            self.scene = SceneTargets::new(&self.device, w, h, self.format, self.scene.samples);
+        }
         s.configure(
             &self.device,
             &SurfaceConfiguration {
@@ -214,6 +350,9 @@ impl Gpu {
             },
         )
     }
+    pub fn size(&self) -> (u32, u32) {
+        self.scene.size
+    }
     pub fn draw(&self, target: &TextureView, frame: &[f32], m: &Mesh, opaque: u32) {
         let mut enc = self.device.create_command_encoder(&Default::default());
         self.queue
@@ -224,8 +363,8 @@ impl Gpu {
             .write_buffer(&self.dynamic.i, 0, bytemuck::cast_slice(&m.i));
         for sh in [true, false] {
             let colors = [Some(RenderPassColorAttachment {
-                view: target,
-                resolve_target: None,
+                view: self.scene.color.as_ref().unwrap_or(target),
+                resolve_target: self.scene.color.as_ref().map(|_| target),
                 ops: Operations {
                     load: LoadOp::Clear(Color {
                         r: 0.001,
@@ -233,17 +372,21 @@ impl Gpu {
                         b: 0.087,
                         a: 1.,
                     }),
-                    store: StoreOp::Store,
+                    store: if self.scene.color.is_some() {
+                        StoreOp::Discard
+                    } else {
+                        StoreOp::Store
+                    },
                 },
             })];
             let mut pass = enc.begin_render_pass(&RenderPassDescriptor {
                 label: None,
                 color_attachments: if sh { &[] } else { &colors },
                 depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
-                    view: if sh { &self.light } else { &self.depth },
+                    view: if sh { &self.light } else { &self.scene.depth },
                     depth_ops: Some(Operations {
                         load: LoadOp::Clear(1.),
-                        store: StoreOp::Store,
+                        store: if sh { StoreOp::Store } else { StoreOp::Discard },
                     }),
                     stencil_ops: None,
                 }),

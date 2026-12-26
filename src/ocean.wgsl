@@ -33,76 +33,166 @@ fn caustic(p:vec2f,t:f32)->f32{
  return exp(-22.*abs(d.x-d.y))*(.24+noise(p*2.-t)*1.2);
 }
 fn grid(p:vec2f)->vec2f{return vec2f(dot(p,vec2f(.8,.6)),dot(p,vec2f(-.6,.8)));}
-@fragment fn fs(o:Out)->@location(0) vec4f{
- if o.k>=10.{return vec4f(pow(o.c,vec3f(2.2)),o.k-10.);}
- let p=o.p;let t=f.eye.w;let eye=f.eye.xyz;let dist=distance(p,eye);let v=(eye-p)/dist;
- let uv=p.xz+p.y*vec2f(.47,.94);
- let grain=hash(floor(uv*125.));
- let a=noise(uv*1.2)*.41+noise(uv*5.)*.25+noise(uv*17.)*.21+noise(uv*40.)*.13;
- var albedo=o.c;var bump=.08;var ao=1.;
- if o.k>3.5 && o.k<4.5 { bump=.44; albedo*=.65+.36*a+.27*grain; }
- let ground=o.k>.5 && o.k<1.5;
- if ground {
- albedo=mix(vec3f(.16,.24,.2),vec3f(.82,.76,.61),smoothstep(.22,.71,a+grain*.16));
- let g=grid(p.xz);
- for(var i=0;i<4;i++){let r=distance(p.xz,f.lights[i].xz);ao*=.29+.71*smoothstep(.21,1.06,r);}
- var d=length(max(abs(g)-vec2f(.86,.61),vec2f(0)));
- d=min(d,length(max(abs(g-vec2f(4,3))-vec2f(.86,.61),vec2f(0))));
- d=min(d,length(max(abs(g+vec2f(3,4))-vec2f(.86,.61),vec2f(0))));
- ao*=.22+.78*smoothstep(0.,.86,d);
- bump=.29;
- }else if o.k>1.5 && o.k<2.5 {bump=.75;albedo*=.44+a+grain*.24;}
- else if o.k>2.5 && o.k<3.5 {
- let grime=a+grain*.15+.17*noise(uv*vec2f(16.,.82));
- albedo=mix(albedo,vec3f(.23,.14,.08),.87*smoothstep(.76,.89,grime));bump=.19;
- }
- let n=normalize(o.n+bump*(vec3f(grain,noise(uv*37.),noise(uv*22.))-.5));
- let light=normalize(vec3f(.36,1.,-.47));
+@group(1) @binding(2) var maps:texture_2d_array<f32>;
+@group(1) @binding(3) var repeat_smp:sampler;
+
+struct Surface { color:vec4f, detail:vec4f }
+fn sample_map(id:i32,uv:vec2f,footprint:f32)->Surface{
+ let mip=max(0.,log2(footprint*1024.)-.55);
+ return Surface(textureSampleLevel(maps,repeat_smp,uv,id*2,mip),
+                textureSampleLevel(maps,repeat_smp,uv,id*2+1,mip));
+}
+fn daylight(p:vec3f)->f32{
  let sp=(f.sun*vec4f(p,1)).xyz;
  var vis=0.;
  for(var x=-1;x<=1;x++){for(var y=-1;y<=1;y++){
- vis+=textureSampleCompareLevel(depth,smp,sp.xy*vec2f(.5,-.5)+.5+vec2f(f32(x),f32(y))*.00054,sp.z-.00065)/9.;
+ let offset=vec2f(f32(x),f32(y))*.00054;
+ vis+=textureSampleCompareLevel(depth,smp,sp.xy*vec2f(.5,-.5)+.5+offset,sp.z-.00047)/9.;
  }}
- let ca=caustic(p.xz-p.y*light.xz,t);
- let lit=max(dot(n,light),0.)*vis;
- let fres=pow(1.-clamp(dot(n,v),0.,1.),4.);
- let spec=pow(max(dot(n,normalize(v+light)),0.),36.);
- let ambient=vec3f(.29,.43,.49)*(.82+.18*n.y)+vec3f(.31,.29,.22)*max(0.,dot(n,normalize(vec3f(.42,.46,.8))));
- var col=albedo*(ambient+lit*vec3f(.46,.66,.62)*(.53+ca*1.37))+(spec*vis*.56+fres*.23)*vec3f(.52,.91,1.);
- if o.k<.5 {
- col+=albedo*vec3f(.28,.19,.15)+.11*pow(max(0.,n.y),4.);
- col+=vec3f(.59,.85,1.)*pow(max(dot(n,normalize(v+light)),0.),69.)*.54;
- col*=.83+.22*grain;
- }
- if o.k>3.5 && o.k<4.5 {
- col+=albedo*(.22+.17*n.y);
- col*=.53+.47*smoothstep(.14,1.44,p.y);
- }
- if o.k>2.5 && o.k<3.5 {
- col*=.75+.23*a+.14*grain;
- col+=vec3f(.14,.22,.26)*max(n.y,0.)*vis;
- }
- col*=ao*(.77+.23*smoothstep(0.,.62,p.y+select(0.,1.,ground)));
- if o.c.r>.99 && o.c.g>.72 || o.c.b>.99 && o.c.g>.92 || (o.k>4.5 && o.c.r>.98) {col=o.c*1.4;}
- if o.k>4.5 {col+=albedo*.27+fres*vec3f(.18,.44,.6);}
+ return vis;
+}
+fn luminance(c:vec3f)->f32{return dot(c,vec3f(.26,.63,.11));}
+@fragment fn fs(o:Out)->@location(0) vec4f{
+ let p=o.p;
+ let footprint=max(length(dpdx(p)),length(dpdy(p)));
+ if o.k>=10.{return vec4f(pow(o.c,vec3f(2.2)),o.k-10.);}
+ let t=f.eye.w;
+ let eye=f.eye.xyz;
+ let dist=distance(p,eye);
+ let v=(eye-p)/dist;
+ let uv=p.xz+p.y*vec2f(.47,.94);
+ let grain=hash(floor(uv*125.));
+ let a=noise(uv*1.2)*.41+noise(uv*5.)*.25+noise(uv*17.)*.21+noise(uv*40.)*.13;
+ var albedo=o.c;
+ var n=normalize(o.n+vec3f(0.,.0001,0.));
+ var rough=.57;
+ var ao=1.;
+ let ground=o.k>.5 && o.k<1.5;
+ let rock=o.k>1.5 && o.k<2.5;
+ let hull=o.k>2.5 && o.k<3.5;
+ let reef=o.k>3.5 && o.k<4.5;
+ let squid=o.k>4.5 && o.k<5.5;
+ let suit=o.k>5.5;
  if ground {
+ let sand=sample_map(0,p.xz/6.,footprint/6.);
+ let gravel=sample_map(1,p.xz/8.,footprint/8.);
+ let mixture=smoothstep(.48,.78,a+.08*(noise(p.xz*.39)-.5));
+ let base=mix(sand.color,gravel.color,mixture);
+ let surface=mix(sand.detail,gravel.detail,mixture);
+ let ripple=cos(13.*p.z+2.*sin(p.x*2.)+noise(p.xz)*6.);
+ albedo=mix(vec3f(luminance(base.xyz)),base.xyz,.34)*vec3f(.97,1.16,1.12);
+ albedo*=1.09+.077*ripple*(1.-mixture);
+ n=normalize(vec3f((surface.x-.5)*1.04,1.,(.5-surface.y)*1.04+.09*ripple));
+ rough=surface.w;
+ ao=.38+.62*base.a;
+ let g=grid(p.xz);
+ for(var i=0;i<4;i++){let r=distance(p.xz,f.lights[i].xz-f.dirs[i].xz*.44);ao*=.24+.76*smoothstep(.14,.87,r);}
+ var d=length(max(abs(g)-vec2f(.86,.61),vec2f(0)));
+ d=min(d,length(max(abs(g-vec2f(4,3))-vec2f(.86,.61),vec2f(0))));
+ d=min(d,length(max(abs(g+vec2f(3,4))-vec2f(.86,.61),vec2f(0))));
+ ao*=.19+.81*smoothstep(0.,.75,d);
+ ao*=smoothstep(3.22,4.44,length(p.xz-vec2f(-8.2,-4.)));
  let near_rocks=min(length(p.xz-vec2f(4.4,1.6)),length(p.xz-vec2f(-1.42,-4.8)));
- col*=.35+.65*smoothstep(.45,1.81,near_rocks);
- col*=.77+.23*noise(uv*1.7);
+ ao*=.28+.72*smoothstep(.45,1.81,near_rocks);
+ }else if rock || hull {
+ // World-space triplanar projection keeps texel density across the curved hull.
+ let scale=select(.68,.25,hull);
+ let id=select(2,3,hull);
+ let q=p*scale;
+ let wx=pow(abs(n),vec3f(5.));
+ let w=wx/max(.001,wx.x+wx.y+wx.z);
+ let x=sample_map(id,vec2f(q.z,-q.y),footprint*scale);
+ let y=sample_map(id,q.xz,footprint*scale);
+ let z=sample_map(id,vec2f(q.x,-q.y),footprint*scale);
+ let base=x.color*w.x+y.color*w.y+z.color*w.z;
+ let surface=x.detail*w.x+y.detail*w.y+z.detail*w.z;
+ let d=surface.xy-.5;
+ let perturb=vec3f(0.,d.y,d.x)*w.x+vec3f(d.x,0.,-d.y)*w.y+vec3f(d.x,d.y,0.)*w.z;
+ n=normalize(n+perturb*select(2.3,1.4,hull));
+ rough=surface.w;
+ ao=.38+.62*base.a;
+ if rock {
+ albedo=base.rgb*(.32+.38*a+.12*grain)+o.c*.19;
+ ao*=.55+.45*smoothstep(.04,.48,p.y);
+ }else{
+ let rust=1.-smoothstep(.19,.39,base.r+.22*(a-.5)+.09*(grain-.5));
+ albedo=mix(o.c*(.46+base.r*1.05),vec3f(.23,.125,.065),rust*.93);
+ albedo*=.75+.27*a+.16*grain;
+ rough=clamp(rough*.82+rust*.28,.21,1.);
+ ao*=.61+.39*smoothstep(.04,.8,p.y);
  }
- let fog=1.-exp(-max(0.,dist-f.info.z+3.)*.081);
- let shaft=noise((p.xz-light.xz*p.y)*.43+t*.07);
- col=mix(col,vec3f(.012,.34,.43)*(.62+shaft*.84),fog);
- col+=vec3f(.01,.11,.135)*pow(shaft,4.)*smoothstep(0.,4.,p.y+1.);
- // Integrate each helmet beam near the closest point on the viewing ray.
+ }else if suit {
+ rough=select(.37,.1,o.k>6.5);
+ albedo*=.84+.19*grain+.11*a;
+ }else if reef{
+ albedo*=.59+.33*a+.39*grain;
+ n=normalize(n+vec3f(grain-.5,a-.5,.5-grain)*.33);
+ ao=.58+.42*smoothstep(.09,1.5,p.y);
+ }
+ let light=normalize(vec3f(.36,1.,-.47));
+ let vis=daylight(p);
+ let projected=p.xz-p.y*vec2f(.36,-.47);
+ let ca=caustic(projected*.81,t);
+ let sunField=noise(projected*.38+vec2f(.1,.04)*t);
+ let sunlit=vis*(.51+.66*smoothstep(.18,.76,sunField));
+ let lit=max(dot(n,light),0.)*sunlit;
+ let fres=pow(1.-clamp(dot(n,v),0.,1.),3.);
+ let spec=pow(max(dot(n,normalize(v+light)),0.),mix(136.,12.,rough));
+ let ambient=vec3f(.15,.32,.39)*(.76+.24*n.y)+vec3f(.32,.33,.28)*max(0.,dot(n,normalize(vec3f(.42,.46,.8))));
+ var col=albedo*(ambient+lit*vec3f(.51,.78,.78)*(.68+ca*1.64));
+ col+=vec3f(.67,.94,1.)*(spec*sunlit*pow(1.-rough,2.)*1.65+fres*(.055+.18*max(0.,n.y)));
+ if suit || reef {
+ col+=albedo*vec3f(.35,.19,.13)*(.78+.32*n.y);
+ }
+ if suit {
+ let rim=pow(max(dot(n,normalize(vec3f(-.22,.84,-.44))),0.),4.);
+ col+=vec3f(.61,.86,1.)*(rim*.47+.13*fres+.38*pow(max(n.y,0.),12.));
+ if o.k>6.5 {
+ let reflected=reflect(-v,n);
+ col+=vec3f(.22,.59,.65)*smoothstep(.1,.81,reflected.y)+vec3f(.7,.95,1.)*smoothstep(.97,1.,dot(reflected,light));
+ }
+ }
+ if hull {col+=vec3f(.1,.17,.2)*max(n.y,0.)*vis;}
+ col*=ao;
+ if o.c.r>.99 && o.c.g>.78 || o.c.b>.99 && o.c.g>.92 || (squid && o.c.r>.98) {col=o.c*1.54;}
+ if squid {
+ let sheen=pow(max(dot(n,normalize(v+light)),0.),24.);
+ col+=albedo*(.11+.21*grain)+fres*vec3f(.3,.61,.71)+sheen*.38;
+ if o.c.r>.98 {col=vec3f(1.43,.46,.19)*(.42+.58*grain);}
+ }
+ if ground {
+ let pool=exp(-dot(p.xz-vec2f(-2.4,2.),p.xz-vec2f(-2.4,2.))*.043);
+ col+=vec3f(.83,.89,.72)*ca*vis*(.17+.46*sunField+.49*pool)*ao;
+ col+=vec3f(.093,.16,.143)*pool*ao*vis;
+ }
+ if hull {
+ col+=albedo*vec3f(.39,.23,.106)*max(0.,n.z+.24);
+ col+=vec3f(.034,.077,.092)*max(n.y,0.);
+ if p.x>4. && p.z< -2. { col+=vec3f(.36,.28,.19)*albedo*smoothstep(0.,.65,n.z); }
+ }
+ let path=max(0.,dist-f.info.z+4.);
+ let transmission=exp(-vec3f(.076,.049,.041)*path*select(1.,.44,suit || hull || squid));
+ let haze=vec3f(.008,.293,.371)*(.74+.7*sunField);
+ col=mix(haze,col,transmission);
+ if squid && o.c.r>.98 {col+=vec3f(.38,.034,.01);}
+ // Integrate the illuminated water column along the view ray.
+ var shafts=0.;
+ for(var j=0;j<10;j++){
+ let point=p+v*(f32(j)*.56);
+ let sheet=point.xz-point.y*vec2f(.36,-.47);
+ let beam=noise(sheet*vec2f(1.8,.17)+t*.076);
+ shafts+=smoothstep(.43,.94,beam)*smoothstep(.12,4.,point.y)*noise(sheet*.42+t*.086);
+ }
+ col+=vec3f(.002,.047,.052)*shafts*smoothstep(-2.,8.,path+p.y);
+ // Closest approach to each helmet light, clipped at the opaque surface.
  for(var i=0;i<4;i++){
  let r=p-f.lights[i].xyz;let b=f.dirs[i].xyz;
  let vb=dot(v,b);let along=clamp((dot(r,b)-dot(r,v)*vb)/max(.01,1.-vb*vb),0.,4.);
  let delta=r-b*along;let offset=delta+v*clamp(-dot(v,delta),0.,dist);
- let width=.051+along*.173;
- let glow=exp(-dot(offset,offset)/(width*width))*exp(-along*.72);
- let cone=smoothstep(.95,.995,dot(normalize(r),b))*max(dot(n,-b),0.)/(1.+dot(r,r)*.15);
- col+=vec3f(.68,.86,1.)*(glow*.91+cone*.76);
+ let width=.064+along*.27;
+ let glow=exp(-dot(offset,offset)/(width*width))*exp(-along*1.28);
+ let cone=smoothstep(.95,.995,dot(normalize(r),b))*max(dot(n,-b),0.)/(1.+dot(r,r)*.3);
+ col+=vec3f(.75,.9,1.)*(glow*1.04+cone*.48);
  }
  if ground && f.info.w>0. {
  let g=grid(p.xz);let d=abs(fract(g)-.5);
@@ -114,17 +204,15 @@ fn grid(p:vec2f)->vec2f{return vec2f(dot(p,vec2f(.8,.6)),dot(p,vec2f(-.6,.8)));}
  let marker=1.-smoothstep(.018,.055,select(min(ring,goal),ring,distance(p.xz,f.start.xz)<.85));
  col=mix(col,vec3f(.24,1.,1.),max(ui,marker));
  }
- // Short optical path through the sunlit water above the reef.
- var haze=0.;
- for(var step=0;step<8;step++){
- let samplePos=p+v*f32(step)*.64;
- let sheet=samplePos.xz-samplePos.y*light.xz;
- let ripple=noise(sheet*vec2f(1.6,.13)+t*.08);
- haze+=smoothstep(.46,.98,ripple)*smoothstep(-.7,4.,samplePos.y);
- }
- col+=vec3f(.002,.022,.027)*haze*(.33+shaft)*smoothstep(-3.,6.,-p.z+2.);
+ // Local spill from recessed work lamps.
+ let local=p.xz+vec2f(0.,9.);
+ let pipe=vec2f(dot(local,vec2f(.978,-.208)),dot(local,vec2f(.208,.978)));
+ let band=vec3f((fract((pipe.x+1.6)/3.2)-.25)*3.2,p.y-2.42,pipe.y-1.57);
+ let lightDist=length(band);
+ if hull && p.x<4.8 && lightDist<.32 && abs(band.y)<.11 && abs(band.x)<.25 {col=vec3f(1.58,1.12,.68);}
+ if hull && o.c.r>.99 && o.c.g>.78 {col=vec3f(1.48,.91,.53);}
+ col+=vec3f(.78,.34,.085)*exp(-lightDist*3.95);
  let screen=o.pos.xy/f.info.xy-.5;
- col*=vec3f(.96,1.,1.026);
- col*=1.-.68*dot(screen,screen);
+ col*=1.-.61*dot(screen,screen);
  return vec4f(pow(max(col,vec3f(0.)),vec3f(2.2)),1.);
 }

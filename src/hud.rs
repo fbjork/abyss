@@ -96,15 +96,28 @@ pub(super) fn overlay(m: &mut Mesh, g: &Game, vp: Mat4, aspect: f32) {
     let ok = path.len() <= g.ap as usize;
     let col = if ok { AQUA } else { 0xff7356 };
     if g.path.is_empty() && !path.is_empty() {
+        // Round the preview inside each cell. Movement still uses the exact tile centres.
         let mut p = g.pos;
-        for &(x, y) in &path {
+        u.m.kind = 0.;
+        for (index, &(x, y)) in path.iter().enumerate() {
             let q = tile(x, y);
-            u.m.kind = 0.;
-            for j in 0..4 {
-                let a = p.lerp(q, j as f32 * 0.25) + Vec3::Y * 0.035;
-                u.m.tube(a, a + (q - p) * 0.128, 0.032, col)
+            let prev = if index == 0 { p } else { (p + q) * 0.5 };
+            let next = path
+                .get(index + 1)
+                .map_or(q, |&(a, b)| (q + tile(a, b)) * 0.5);
+            let count = match (index == 0, index + 1 == path.len()) {
+                (true, false) => 6,
+                (false, true) => 2,
+                _ => 4,
+            };
+            let point = |j: f32| {
+                let t = j / count as f32;
+                prev.lerp(q, t).lerp(q.lerp(next, t), t) + Vec3::Y * 0.036
+            };
+            for j in 0..count {
+                u.m.tube(point(j as f32), point(j as f32 + 0.53), 0.031, col);
             }
-            p = q;
+            p = q
         }
         let ndc = vp.project_point3(p);
         let x = (1. + ndc.x) * w * 0.5;

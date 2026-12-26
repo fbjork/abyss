@@ -9,6 +9,7 @@ pollster="0.3"
 glam={version="0.27",features=["bytemuck"]}
 bytemuck={version="1",features=["derive"]}
 png="0.17"
+jpeg-decoder = { version = "0.3", default-features = false }
 [profile.dev]
 debug=0
 opt-level=1
