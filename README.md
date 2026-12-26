@@ -30,19 +30,32 @@ Choose **New Campaign** or press N. Click a difficulty or use the number keys. E
 
 ![New campaign difficulty](difficulty.png)
 
-Select Relay 07 on the trench chart, read Vega’s message and deploy. The map unlocks Keel Wreck and Glass Vents after the first dive. Recover both leads and build sonar to find the last site. Select any completed site to reread its crew log.
+Select Relay 07 on the trench chart, read Vega’s message and deploy. The map unlocks Keel Wreck and Glass Vents after the first dive. Recover both leads and either build sonar or study Passive Sonar to find the last site. Select any completed site to reread its crew log.
 
 ![Trench chart](chart.png)
 
 ### Captures and research
 
-A successful mission automatically recovers one specimen of each species present and its weapons. Aborted and failed dives yield no samples. Click **Research** from the chart or base, or press **L** there or after a victory. Follow the arrows from left to right. Select a gold project or press its number **1–7** to spend alloy immediately. Cyan projects are active. A numbered requirement points to the previous project in that branch. Earlier saves keep all previously studied upgrades.
+Open **Research** from the chart or base, or press **L** there or after a victory. The lab has 28 projects in four trees. Use **Tab**, the arrow keys or the tabs at the top to change trees. Follow the arrows from left to right. Click a gold project or press its number **1–7** to study it immediately. Cyan means active. A numbered requirement points to the prerequisite in the same tree.
 
-Start with Siren Gills. The upper branch leads through Knifefin Senses and Warden Tendons to the Arc Rifle. The lower branch leads through Husk Plates and Reaver Carapace to the Void Lance. Each project permanently upgrades the whole squad for this campaign.
+**Xenology** uses alloy and samples automatically recovered on successful dives. Specimens cost 15 alloy each and weapons cost 25. Aborted and failed dives yield no samples. Research never consumes the sample.
 
-![Nereid lab](lab.png)
+![Xenology](lab.png)
 
-Specimens cost 15 alloy each. Siren gills give an extra turn of air, Knifefin senses reduce ambush range to 2 m, Husk plates reduce damage from Husks by one, Warden tendons add 2 AP per diver each turn and Reaver carapace doubles cover protection. Each weapon costs 25 alloy to study. The arc rifle adds one damage against full-health enemies. The void lance lowers shot cost by 1 AP and stacks with the armory.
+**Divers, Arsenal and Systems** share a budget of research points (RP). You start with 6 RP and earn 6 per victory. Earlier saves keep existing research and receive credit for completed sites. The first project costs 1 RP. Each path then costs 2, 3 and 4 RP. With 24 RP before the finale you can complete one full tree for 19 RP or mix paths. The last project on each path also requires a recovered sample.
+
+| Tree | Starting project | Upper path | Lower path |
+| --- | --- | --- | --- |
+| Xenology | Siren Gills | Knifefin Senses → Warden Tendons → Arc Rifle | Husk Plates → Reaver Carapace → Void Lance |
+| Divers | Dive Drills | Kick Training → Rescue Drills → Adrenal Surge | Trauma Care → Field Triage → Tissue Repair |
+| Arsenal | Fast Loader | Hollow Point → Barbed Shaft → Coil Recovery | Arc Weave → Impact Gel → Decoy Buoys |
+| Systems | Fuel Cells | Ore Refining → Salvage Drones → Passive Sonar | CO2 Scrubber → Bubble Trap → Pulse Jammer |
+
+For a rescue-focused start, spend the first 6 RP on Dive Drills, Trauma Care and Field Triage. Every diver starts with an extra action point per turn and an extra hit point. Reaching a new pod heals each survivor by one hit point.
+
+![Diver training](dive-lab-1.png)
+![Arsenal](dive-lab-2.png)
+![Base systems](dive-lab-3.png)
 
 At Nereid Base, click an empty bay sharing an edge with a connected room, then select a module. You start with 70 alloy and two free power. Each module is unique and uses one power except the reactor. Click an installed room to recycle it for a full refund. The remaining base must stay connected and powered.
 
@@ -62,7 +75,7 @@ The game saves a single checkpoint in `~/.abyss-campaign` when you start a campa
 
 Reach every gold escape pod and eliminate all attackers before the squad runs out of air. Walking through a pod’s tile rescues the crew. Before upgrades on Normal and Hard, the first three dives have four turns each. The last has three. The air plant adds one turn per dive.
 
-Watch for the Siren’s burning central slit, the Knifefin’s three orbiting blades and the Husk’s suspended layers of shell.
+Watch for the Siren’s burning central slit, the Knifefin’s three rippling fins and the Husk’s pulsing bell. Wardens have pale green skin and streaming gills. Reavers have a hunched silhouette and a red mantle covered in growths.
 
 ![A Siren returning fire](counter.png)
 
@@ -78,7 +91,7 @@ When you end the turn, each surviving alien moves and attacks once, even if it a
 | --- | ---: | --- | --- |
 | Siren | 4 | 2 damage within 11.5 m | Fires long-range bolts and seeks open angles |
 | Knifefin | 2 | 3 damage within 2.15 m | Rushes divers and ignores cover |
-| Husk | 3 | 2 damage within 5 m | Closes in slowly with paired emitters |
+| Husk | 3 | 2 damage within 5 m | Closes in slowly to fire at short range |
 | Warden | 2 | 2 damage within 9 m | Flanks with an arc rifle |
 | Reaver | 3 | 3 damage within 7 m | Advances with a void lance |
 
@@ -94,6 +107,9 @@ Dives have a looping regulator breath, footfalls synchronized to the stride and 
 | Input | Action |
 | --- | --- |
 | Enter on title | Continue or start |
+| L on map, base or victory screen | Open research |
+| Tab or arrows in lab | Switch trees |
+| 1–7 in lab | Study a project in the current tree |
 | Tab / Enter on map | Select the next site / deploy |
 | B on map / M at base | Open base / return to map |
 | Esc on map / title | Return to title / quit |
@@ -147,6 +163,8 @@ Use the following commands to render a short encounter with sound and encode it 
 cargo run --locked --release -- --sound-tour
 ffmpeg -framerate 10 -i encounter/%03d.png -f f32le -ar 48000 -ac 2 -i encounter/track.f32 -c:v libx264 -crf 15 -pix_fmt yuv420p -c:a aac -b:a 192k Encounter.mp4
 ```
+
+Use `--species` to compare the five aliens in the same aiming view without the HUD. It writes one `dive-species-NAME.png` per species.
 
 The campaign preview writes title.png, difficulty.png, lab.png, chart.png, base.png, counter.png, assault.png and dive*.png without touching your checkpoint. The assault tour records a shot and the ensuing alien turn from the final dive. Encode it with `ffmpeg -framerate 10 -i assault/%03d.png -c:v libx264 -crf 16 -pix_fmt yuv420p assault.mp4`. The standalone capture modes bypass the campaign for the original combat demo. Use `--aim` to write aim.png, or `--aim-preview` for all four shoulder cameras. The `--combat-tour` option renders an 84-frame encounter. To encode it at 12 fps, run
 

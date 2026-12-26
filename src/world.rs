@@ -570,8 +570,10 @@ pub(super) fn actors(game: &crate::Game) -> Mesh {
             let vertices = &mut m.v[first..];
             // Roll onto the shell and solve contact against the lowest rotated vertex.
             let q = Quat::from_rotation_y(a.yaw);
-            let roll =
-                q * Quat::from_rotation_x(1.42 * f) * Quat::from_rotation_z(0.46 * f) * q.inverse();
+            let roll = q
+                * Quat::from_rotation_x(if a.kind.armed() { -1.52 * f } else { 1.42 * f })
+                * Quat::from_rotation_z(0.46 * f)
+                * q.inverse();
             let mut bottom = f32::MAX;
             for v in vertices.iter_mut() {
                 v.p = roll * (v.p - m.origin);

@@ -7,6 +7,7 @@ pub struct Vertex {
     pub n: Vec3,
     pub c: Vec3,
     pub kind: f32,
+    pub skin: Vec2,
 }
 pub fn rgb(c: u32) -> Vec3 {
     vec3((c >> 16) as f32, ((c >> 8) & 255) as f32, (c & 255) as f32) / 255.
@@ -32,6 +33,7 @@ impl Mesh {
             n: q * n,
             c: rgb(c),
             kind: self.kind,
+            skin: p.xy() + p.z * vec2(0.39, 0.61),
         });
     }
     pub fn quad(&mut self, p: Vec3, x: Vec3, y: Vec3, c: u32) {

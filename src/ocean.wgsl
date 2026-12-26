@@ -6,14 +6,14 @@ struct Frame {
 @group(0) @binding(0) var<uniform> f:Frame;
 @group(1) @binding(0) var depth:texture_depth_2d;
 @group(1) @binding(1) var smp:sampler_comparison;
-struct Vertex { @location(0) p:vec3f,@location(1) n:vec3f,@location(2) c:vec3f,@location(3) k:f32 }
-struct Out { @builtin(position) pos:vec4f,@location(0) p:vec3f,@location(1) n:vec3f,@location(2) c:vec3f,@location(3) k:f32 }
+struct Vertex { @location(0) p:vec3f,@location(1) n:vec3f,@location(2) c:vec3f,@location(3) k:f32,@location(4) skin:vec2f }
+struct Out { @builtin(position) pos:vec4f,@location(0) p:vec3f,@location(1) n:vec3f,@location(2) c:vec3f,@location(3) k:f32,@location(4) skin:vec2f }
 @vertex fn shadow(v:Vertex)->@builtin(position) vec4f{return f.sun*vec4f(v.p,1);}
 @vertex fn vs(v:Vertex)->Out{
  var o:Out;
  o.pos=f.vp*vec4f(v.p,1);
  if v.k>=10. {o.pos=vec4f(v.p.xy,0,1);}
- o.p=v.p;o.n=v.n;o.c=v.c;o.k=v.k;return o;
+ o.p=v.p;o.n=v.n;o.c=v.c;o.k=v.k;o.skin=v.skin;return o;
 }
 fn hash(a:vec2f)->f32{
  var p=fract(a.xyx*vec3f(.1031,.103,.0973));p+=dot(p,p.yzx+33.33);return fract((p.x+p.y)*p.z);
@@ -247,7 +247,7 @@ fn luminance(c:vec3f)->f32{return dot(c,vec3f(.26,.63,.11));}
  if hull {col+=vec3f(.1,.17,.2)*max(n.y,0.)*vis;}
  col*=ao;
  if o.c.r>.99 && o.c.g>.78 || o.c.b>.99 && o.c.g>.92 || (alien && o.c.r>.98) {col=o.c*1.54;}
- if alien {
+ if alien && o.k>=5.15 {
     let facets=noise(uv*67.)+.47*noise(uv*141.);
     n=normalize(n+vec3f(facets-.75,grain-.5,.5-grain)*.12);
     let rim=pow(1.-abs(dot(n,v)),2.);
@@ -259,6 +259,26 @@ fn luminance(c:vec3f)->f32{return dot(c,vec3f(.26,.63,.11));}
     if o.c.r>.98 || o.c.b>.99 {col=o.c*(1.86+.35*sin(4.*t+p.y*5.));}
  }
 
+ if alien && o.k<5.15 {
+    // Diffuse skin with soft transmitted light at the gill edges.
+    let skin=o.skin;
+    let folds=noise(skin*12.);
+    let freckle=noise(skin*43.+folds*1.6);
+    let hide=noise(skin*5.9+vec2f(folds,.38*freckle));
+    let pores=noise(skin*132.);
+    let bands=smoothstep(.53,.81,hide+.2*freckle);
+    let spots=smoothstep(.675,.85,freckle+.11*pores);
+    albedo*=mix(vec3f(1.07,1.04,.94),vec3f(.36,.53,.57),bands);
+    albedo*=1.-.48*spots+.17*(pores-.5);
+    albedo+=vec3f(.29,.23,.11)*smoothstep(.81,.92,pores)*smoothstep(.53,.81,folds);
+    let sunward=normalize(vec3f(-.47,.81,.38));
+    let facing=clamp(dot(n,sunward)*.63+.46,0.,1.);
+    let rim=pow(1.-abs(dot(n,v)),2.);
+    let soft=pow(max(0.,dot(n,normalize(sunward+v))),9.);
+    col=albedo*(.41+.72*facing+.16*ca)*vec3f(1.23,1.,.88)
+        +albedo*rim*vec3f(.46,.27,.18)+vec3f(.046,.059,.048)*soft;
+    if o.c.r>.98 || o.c.b>.99 {col=o.c*1.81;}
+ }
  if ground {
  let pool=exp(-dot(p.xz-vec2f(-2.4,2.),p.xz-vec2f(-2.4,2.))*.043);
  col+=vec3f(.83,.89,.72)*ca*vis*(.17+.46*sunField+.49*pool)*ao;
@@ -348,7 +368,7 @@ fn luminance(c:vec3f)->f32{return dot(c,vec3f(.26,.63,.11));}
     col+=vec3f(.29,.69,.79)*pow(beams,3.)*smoothstep(1.6,11.,dist)*smoothstep(-.18,.32,ray.y);
  }
  if o.k>7.5 {col=o.c*1.55;}
- if alien && o.k<4.95 {col+=f.goal.w*vec3f(1.,.4,.18);}
+ if alien && (o.k<4.95 || (o.k>5.15 && o.k<5.25)) {col+=f.goal.w*vec3f(1.,.4,.18);}
  // Distinct water conditions around the wreck, hot vents and deep shelter.
  if f.start.w==1. {col*=vec3f(.73,.88,1.08);}
  if f.start.w==2. {col*=vec3f(1.13,1.,.79);}

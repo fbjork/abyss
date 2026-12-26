@@ -27,7 +27,7 @@ fn ring(u: &mut Panel, p: Vec2, r: f32, color: u32, width: f32) {
 }
 fn node(p: Project) -> [f32; 4] {
     use Project::*;
-    let (col, row) = match p {
+    let (col, row) = match research::PROJECTS[p.slot()] {
         Siren => (0., 0.5),
         Fin => (1., 0.),
         Husk => (1., 1.),
@@ -35,6 +35,7 @@ fn node(p: Project) -> [f32; 4] {
         Reaver => (2., 1.),
         Rifle => (3., 0.),
         Lance => (3., 1.),
+        _ => unreachable!(),
     };
     [72. + 386. * col, 235. + 290. * row, 298., 233.]
 }
@@ -47,6 +48,241 @@ fn emblem(u: &mut Panel, p: Project, o: Vec2, c: u32) {
         }
     };
     match p {
+        Drills => {
+            for y in [-15, 4, 23] {
+                path(&[(-23, y), (0, y - 12), (23, y)], 4.);
+            }
+        }
+        Fins => {
+            for s in [-1, 1] {
+                path(
+                    &[
+                        (5 * s, -22),
+                        (13 * s, -29),
+                        (19 * s, -18),
+                        (17 * s, -8),
+                        (28 * s, 23),
+                        (6 * s, 28),
+                        (5 * s, -22),
+                    ],
+                    3.,
+                );
+            }
+        }
+        Trauma => path(
+            &[
+                (-10, -28),
+                (10, -28),
+                (10, -10),
+                (28, -10),
+                (28, 10),
+                (10, 10),
+                (10, 28),
+                (-10, 28),
+                (-10, 10),
+                (-28, 10),
+                (-28, -10),
+                (-10, -10),
+                (-10, -28),
+            ],
+            4.,
+        ),
+        Rescue => {
+            for i in [-1, 1] {
+                for j in [-1, 1] {
+                    path(&[(10 * i, 10 * j), (20 * i, 20 * j)], 7.);
+                }
+            }
+            ring(u, o, 28., c, 3.);
+            ring(u, o, 14., c, 3.);
+        }
+        Triage => {
+            path(
+                &[
+                    (-31, 0),
+                    (-16, 0),
+                    (-9, -14),
+                    (0, 18),
+                    (10, -24),
+                    (17, 0),
+                    (32, 0),
+                ],
+                4.,
+            );
+        }
+        Adrenal => {
+            path(
+                &[
+                    (6, -31),
+                    (-23, 6),
+                    (-4, 6),
+                    (-9, 30),
+                    (23, -8),
+                    (3, -8),
+                    (6, -31),
+                ],
+                4.,
+            );
+        }
+        Regen => {
+            for j in [-1, 1] {
+                path(
+                    &[(-14 * j, -28), (-14 * j, -16), (14 * j, 16), (14 * j, 28)],
+                    3.,
+                );
+            }
+            for y in [-22, 22] {
+                path(&[(-14, y), (14, y)], 3.);
+            }
+        }
+        Loader => {
+            for x in [-16, 0, 16] {
+                path(
+                    &[
+                        (x - 5, 19),
+                        (x - 5, -11),
+                        (x, -23),
+                        (x + 5, -11),
+                        (x + 5, 19),
+                        (x - 5, 19),
+                    ],
+                    3.,
+                );
+            }
+        }
+        Bore => {
+            path(
+                &[
+                    (-13, 25),
+                    (-13, -10),
+                    (-6, -24),
+                    (0, -16),
+                    (6, -24),
+                    (13, -10),
+                    (13, 25),
+                    (-13, 25),
+                ],
+                4.,
+            );
+            path(&[(-12, 12), (12, 12)], 4.);
+        }
+        Weave => {
+            for s in [-1, 1] {
+                for y in [-13, 0, 13] {
+                    path(&[(-18, y + 16 * s), (18, y - 16 * s)], 3.);
+                }
+            }
+        }
+        Barbs => {
+            path(&[(0, 29), (0, -30)], 4.);
+            for y in [-12, 1, 14] {
+                path(&[(-18, y), (0, y - 17), (18, y)], 4.);
+            }
+        }
+        Gel => {
+            path(
+                &[
+                    (0, -30),
+                    (-17, 0),
+                    (-16, 15),
+                    (-9, 23),
+                    (0, 26),
+                    (9, 23),
+                    (16, 15),
+                    (17, 0),
+                    (0, -30),
+                ],
+                4.,
+            );
+            path(&[(-9, 6), (-7, 13), (0, 17)], 3.);
+        }
+        Siphon => {
+            for y in [-18, -6, 6, 18] {
+                path(
+                    &[
+                        (-22, y),
+                        (-13, y - 6),
+                        (13, y - 6),
+                        (22, y),
+                        (13, y + 6),
+                        (-13, y + 6),
+                        (-22, y),
+                    ],
+                    3.,
+                );
+            }
+        }
+        Decoy => {
+            path(&[(0, 25), (0, -26), (-10, -12), (10, -12), (0, -26)], 3.);
+            for x in [-18, 18] {
+                ring(u, o + vec2(x as f32, 9.), 10., c, 3.);
+            }
+        }
+        Cells => {
+            path(
+                &[(-16, -22), (16, -22), (16, 26), (-16, 26), (-16, -22)],
+                4.,
+            );
+            for y in [-12, 0, 12, -28] {
+                path(&[(-8, y), (8, y)], 4.);
+            }
+        }
+        Refine => {
+            path(
+                &[
+                    (-30, -9),
+                    (-14, -23),
+                    (14, -23),
+                    (30, -9),
+                    (0, 24),
+                    (-30, -9),
+                    (30, -9),
+                ],
+                4.,
+            );
+            path(&[(-10, -9), (0, 24), (10, -9), (0, -22), (-10, -9)], 3.);
+        }
+        Scrub => {
+            for s in [-1, 1] {
+                path(
+                    &[
+                        (0, -28),
+                        (0, -9),
+                        (10 * s, -17),
+                        (24 * s, 1),
+                        (24 * s, 18),
+                        (6 * s, 23),
+                        (6 * s, -9),
+                    ],
+                    3.,
+                );
+            }
+        }
+        Drones => {
+            path(&[(-19, 0), (19, 0), (0, 18), (-19, 0)], 4.);
+            for x in [-18., 18.] {
+                ring(u, o + vec2(x, -6.), 12., c, 3.);
+            }
+        }
+        Baffle => {
+            for (x, y, r) in [(-13., 9., 13.), (14., -2., 10.), (-6., -19., 7.)] {
+                ring(u, o + vec2(x, y), r, c, 3.);
+            }
+        }
+        Array => {
+            path(&[(0, 0), (21, -21)], 4.);
+            for r in [9., 19., 29.] {
+                ring(u, o, r, c, 2.5);
+            }
+        }
+        Jammer => {
+            for s in [-1, 1] {
+                for x in [12, 24] {
+                    path(&[(s * x, -18), (s * (x + 6), 0), (s * x, 18)], 3.);
+                }
+            }
+            path(&[(-18, 28), (18, -28)], 4.);
+        }
         Siren => {
             for i in -2i16..=2 {
                 let x = i * 10;
@@ -265,7 +501,15 @@ impl Campaign {
                 );
                 add([1302., 34., 200., 56.], "MENU", A::Title, false);
                 if self.screen == Lab {
-                    for p in research::PROJECTS {
+                    for (i, name) in research::TABS.into_iter().enumerate() {
+                        add(
+                            [72. + i as f32 * 219., 147., 205., 54.],
+                            name,
+                            A::Tree(i),
+                            i == self.tree,
+                        );
+                    }
+                    for p in research::TREES[self.tree] {
                         if self.station.available(p) {
                             add(node(p), "", A::Study(p), false);
                         }
@@ -508,7 +752,7 @@ impl Campaign {
                     14.,
                     12.,
                     if self.screen == Lab {
-                        "1 TO 7   STUDY     B   BASE     M   MAP"
+                        "TAB   BRANCH     1 TO 7   STUDY     B   BASE     M   MAP"
                     } else if self.screen == Base {
                         "SELECT A BAY    BUILD OR RECYCLE    M   MAP"
                     } else {
@@ -557,7 +801,7 @@ impl Campaign {
                         17.,
                         15.,
                         &format!(
-                            "{} ALLOY    {} RECOVERIES    L   RESEARCH",
+                            "{} ALLOY    6 RP    {} RECOVERIES    L   RESEARCH",
                             self.reward(),
                             research::recover(&game.aliens).count_ones()
                         ),
@@ -755,24 +999,24 @@ impl Campaign {
     }
     fn lab(&self, u: &mut Panel, cursor: Vec2) {
         let st = &self.station;
-        u.label(74., 156., 26., 24., "RESEARCH TREE", WHITE);
         u.label(
-            494.,
-            164.,
+            997.,
+            153.,
+            17.,
             15.,
-            14.,
-            "RECOVER SAMPLES     STUDY FROM LEFT TO RIGHT",
-            DIM,
+            &format!("{} RP AVAILABLE", st.points().unwrap_or(0)),
+            AMBER,
         );
+        u.label(997., 182., 13., 12., "EARN 6 RP PER WIN", DIM);
         u.label(
-            1262.,
-            164.,
+            1273.,
+            166.,
             15.,
             14.,
-            &format!("{} OF 7 STUDIED", st.tech.count_ones()),
+            &format!("{} OF 28 ACTIVE", st.tech.count_ones()),
             CYAN,
         );
-        for p in research::PROJECTS {
+        for p in research::TREES[self.tree] {
             let Some(parent) = p.parent() else {
                 continue;
             };
@@ -799,11 +1043,12 @@ impl Campaign {
                 u.line(entry - vec2(24., s * 7.), entry - vec2(15., 0.), 3., ink);
             }
         }
-        for (i, p) in research::PROJECTS.into_iter().enumerate() {
+        for (i, p) in research::TREES[self.tree].into_iter().enumerate() {
             let [x, y, w, h] = node(p);
             let (name, benefit) = p.info();
             let done = st.tech & p.bit() != 0;
-            let captured = st.recovered & p.bit() != 0;
+            let captured = st.captured(p);
+            let currency = if self.tree == 0 { "ALLOY" } else { "RP" };
             let ready = st.available(p);
             let hover = ready && (x..x + w).contains(&cursor.x) && (y..y + h).contains(&cursor.y);
             let ink = if hover {
@@ -850,13 +1095,17 @@ impl Campaign {
             let status = if done {
                 "ACTIVE".into()
             } else if !captured {
-                "NOT RECOVERED".into()
+                if self.tree == 0 {
+                    "NOT RECOVERED".into()
+                } else {
+                    format!("NEED {}", p.sample().unwrap().info().0)
+                }
             } else if let Some(parent) = p.parent().filter(|a| st.tech & a.bit() == 0) {
-                format!("NEEDS 0{}", parent as usize + 1)
+                format!("NEEDS 0{}", parent.slot() + 1)
             } else if ready {
-                format!("STUDY   {} ALLOY", p.price())
+                format!("STUDY   {} {currency}", p.price())
             } else {
-                format!("NEED {} ALLOY", p.price())
+                format!("NEED {} {currency}", p.price())
             };
             u.rect(
                 x + 2.,

@@ -14,23 +14,67 @@ fn radial(a: f32) -> Vec3 {
     v(a.cos(), a.sin(), 0.)
 }
 
-// A folded chitin blade with a raised spine and a translucent cutting edge.
-fn blade(m: &mut Mesh, root: Vec3, mid: Vec3, tip: Vec3, width: Vec3, c: u32) {
-    let normal = (tip - root).cross(width).normalize_or_zero();
-    let spine = mid + normal * width.length() * 0.62;
-    let rim = [root, mid - width, tip, mid + width, root];
-    for j in 0..4 {
-        let n = (rim[j] - spine)
-            .cross(rim[j + 1] - spine)
+// Sweep a continuous skin along interpolated joints. Transport the cross section
+// through bends so the pigment and folds move with the limb.
+fn tissue(m: &mut Mesh, points: &[(Vec3, f32)], axis: Vec3, flatten: f32, hide: u32, belly: u32) {
+    const N: usize = 14;
+    let start = m.v.len();
+    let rows = (points.len() - 1) * 4;
+    let sample = |u: f32| {
+        let f = u.clamp(0., rows as f32) / 4.;
+        let j = (f as usize).min(points.len() - 2);
+        let get = |i: usize| {
+            let (p, r) = points[i.min(points.len() - 1)];
+            p.extend(r)
+        };
+        let (a, b, c, d) = (get(j.saturating_sub(1)), get(j), get(j + 1), get(j + 2));
+        let k = f - j as f32;
+        b + 0.5 * k * ((c - a) + k * ((2. * a - 5. * b + 4. * c - d) + k * (3. * (b - c) + d - a)))
+    };
+    let mut x = axis;
+    for row in 0..=rows {
+        let u = row as f32;
+        let p = sample(u);
+        let tangent = (sample(u + 0.1) - sample(u - 0.1))
+            .truncate()
             .normalize_or_zero();
-        let k = m.v.len() as u32;
-        m.add(spine, n, RIDGE);
-        m.add(rim[j], n, if j == 2 { c } else { SHELL });
-        m.add(rim[j + 1], n, if j == 1 { c } else { VOID });
-        m.i.extend([k, k + 1, k + 2]);
+        let y = tangent
+            .cross(x)
+            .try_normalize()
+            .unwrap_or_else(|| tangent.any_orthonormal_vector());
+        x = y.cross(tangent);
+        for j in 0..N {
+            let a = TAU * j as f32 / N as f32;
+            let ripple = (a * 3. + u * 0.44).sin();
+            let dir = x * a.cos() + y * (a.sin() * flatten);
+            let point = p.truncate() + dir * p.w.max(0.001) * (1. + 0.042 * ripple);
+            let spot = (a * 5. + u * 0.7).cos() * (u * 1.7 + a).sin();
+            m.add(point, dir, hide);
+            let v = m.v.last_mut().unwrap();
+            // Bind the pattern to the cross section, independent of pose.
+            v.skin = vec2(0.18 * (a + 0.7).cos(), u * 0.046 + 0.055 * a.sin());
+            v.c = v.c.lerp(
+                crate::mesh::rgb(belly),
+                (0.12 + 0.41 * dir.z + 0.26 * ripple).clamp(0., 1.),
+            ) * (0.84 + 0.15 * ripple - 0.48 * spot.max(0.));
+            if row > 0 {
+                let b = (start + row * N + j) as u32;
+                let c = (start + row * N + (j + 1) % N) as u32;
+                let n = N as u32;
+                m.i.extend([b - n, c - n, b, b, c - n, c]);
+            }
+        }
     }
-    m.pipe(mid - width, tip, width.length() * 0.064, 0.002, c, 5);
+    for row in 0..=rows {
+        for j in 0..N {
+            let at = |r: usize, i: usize| m.v[start + r * N + i % N].p;
+            let around = at(row, j + 1) - at(row, j + N - 1);
+            let along = at((row + 1).min(rows), j) - at(row.saturating_sub(1), j);
+            m.v[start + row * N + j].n = around.cross(along).normalize_or_zero();
+        }
+    }
 }
+
 // Deep sockets and slitted pupils. The lids close over each eye in a short pulse.
 fn eye(m: &mut Mesh, p: Vec3, r: f32, tilt: f32, t: f32, iris: u32) {
     let first = m.v.len();
@@ -219,54 +263,51 @@ fn face(m: &mut Mesh, p: Vec3, size: f32, heavy: bool, t: f32, glow: u32) {
     }
 }
 
-// Three counter-rotating ranks surround a suspended incandescent cleft.
+// A breathing collar of gill petals surrounds a radial mouth.
 pub fn siren(m: &mut Mesh, t: f32) {
     let breath = (t * 1.34).sin();
     m.ball(Vec3::ZERO, v(0.64, 0.69, 0.55), VOID, 24);
-    for i in 0..27 {
-        let a = i as f32 * 2.39996 + t * 0.035;
+    for i in 0..23 {
+        let a = i as f32 * TAU / 23.;
         let d = radial(a);
         let side = Z.cross(d);
-        let f = (i % 3) as f32;
-        let length = 1.02 + 0.27 * f + 0.19 * (a * 7. + t).cos();
-        let mid = d * (0.75 + f * 0.076) + side * 0.26 - Z * 0.33;
-        let end = d * length - side * (0.23 + 0.21 * (a + t).sin()) - Z * (0.32 + 0.55 * f);
-        blade(
+        let sway = (t * 1.6 + 4. * a).sin();
+        let end = d * (1.34 + 0.18 * (7. * a).sin() + 0.09 * breath) + side * 0.16 * sway
+            - Z * (0.61 + 0.25 * sway);
+        tissue(
             m,
-            d * 0.28 + Z * 0.11,
-            mid,
-            end,
-            side * 0.175,
-            if i % 4 == 0 { FIRE } else { FANG },
+            &[
+                (d * 0.36, 0.089),
+                (d * 0.68, 0.18),
+                (d * 0.98 - Z * 0.27, 0.196),
+                (end, 0.008),
+            ],
+            side,
+            0.39,
+            0x872646,
+            0xe77652,
         );
-        for j in 0..4 {
-            let f = j as f32 * 0.18;
-            let base = mid.lerp(end, f);
-            m.pipe(
-                base,
-                base + d * 0.19 - Z * 0.21,
-                0.045 * (1. - f),
-                0.001,
-                RIDGE,
-                5,
-            );
-        }
     }
     for i in 0..13 {
-        let a = i as f32 * TAU / 13. + t * 0.057;
+        let a = i as f32 * TAU / 13. + breath * 0.045;
         let d = radial(a);
         let s = Z.cross(d);
         let pull = 0.09 * (3. * a + t * 1.7).sin();
         let jaw = d * (0.69 + pull) + s * 0.09 + Z * 0.51;
-        blade(
+        tissue(
             m,
-            d * 0.34 - Z * 0.44,
-            jaw,
-            d * (0.49 + pull) + Z * 0.94,
-            s * 0.19,
-            RIDGE,
+            &[
+                (d * 0.34 - Z * 0.44, 0.11),
+                (d * 0.59, 0.21),
+                (jaw, 0.19),
+                (d * (0.49 + pull) + Z * 0.89, 0.12),
+                (d * 0.42 + Z * 0.9, 0.015),
+            ],
+            s,
+            0.89,
+            0x73273f,
+            0xcb6952,
         );
-        m.pipe(jaw, jaw + d * 0.35 - Z * 0.45, 0.074, 0.004, SHELL, 7);
         for j in 0..6 {
             let f = j as f32 / 6.;
             let e = radial(a + f * 0.46 - 0.2);
@@ -280,7 +321,7 @@ pub fn siren(m: &mut Mesh, t: f32) {
         }
     }
     for i in 0..48 {
-        let a = i as f32 * TAU / 48. - t * 0.2;
+        let a = i as f32 * TAU / 48. - breath * 0.07;
         let d = radial(a);
         let p = d * (0.32 + 0.03 * (a * 6.).sin()) + Z * 0.58;
         m.pipe(
@@ -326,11 +367,11 @@ pub fn siren(m: &mut Mesh, t: f32) {
             let p = point(u);
             let q = point(u + 1. / 32.);
             let r = 0.067 * (1. - u) + 0.007;
-            m.pipe(p, q, r, r * 0.94, SHELL, 8);
+            m.pipe(p, q, r, r * 0.94, 0x70223d, 8);
             if j % 2 == 0 {
                 m.pipe(p, p + s * r * 1.9 - Z * r * 1.3, r * 0.68, 0.002, RIDGE, 5);
             }
-            let phase = (u - t * 0.21 + a).rem_euclid(1.);
+            let phase = (u - breath * 0.071 + a).rem_euclid(1.);
             m.pipe(
                 p + Z * r,
                 q + Z * r,
@@ -342,72 +383,120 @@ pub fn siren(m: &mut Mesh, t: f32) {
         }
     }
 }
-// A broken triangular aperture. Three disconnected scythes orbit its throat.
+// Three rippling fins around a flexible spindle.
 pub fn knifefin(m: &mut Mesh, t: f32) {
+    tissue(
+        m,
+        &[
+            (-Z * 1.34, 0.012),
+            (-Z * 0.84, 0.13),
+            (-Z * 0.27, 0.31),
+            (Z * 0.31, 0.36),
+            (Z * 0.59, 0.16),
+        ],
+        Y,
+        0.88,
+        0x205575,
+        0x71cfc3,
+    );
     for i in 0..3 {
-        let a = i as f32 * TAU / 3. + t * 0.42;
+        let a = i as f32 * TAU / 3. + 0.21 * (t * 1.6).sin();
         let d = radial(a);
         let s = Z.cross(d);
-        let f = (t * 3. + a).sin();
-        let tip = d * (1.08 + 0.12 * f) - s * 0.31 - Z * 0.49;
-        blade(
+        let wave = (a + t * 3.).sin();
+        tissue(
             m,
-            s * 0.28 + Z * 0.48,
-            d * 0.63 + s * 0.31,
-            tip,
-            s * 0.29,
-            ICE,
+            &[
+                (d * 0.15, 0.41),
+                (d * 0.44, 0.55),
+                (d * 0.82 + s * wave * 0.1 - Z * 0.13, 0.41),
+                (d * 1.09 + s * wave * 0.21 - Z * 0.39, 0.23),
+                (d * 1.25 + s * wave * 0.35 - Z * 0.97, 0.001),
+            ],
+            Z,
+            0.19,
+            0x317f8a,
+            0x96e8bd,
         );
         for j in 0..6 {
-            let k = j as f32 * 0.105;
-            let p = d * (0.44 + k) + s * (0.18 - 0.36 * k);
-            blade(
+            let k = j as f32 * 0.1;
+            let p = d * (0.39 + k) + s * wave * k * 0.31 - Z * 0.39;
+            tissue(
                 m,
-                p - Z * 0.41,
-                p + Z * (0.13 - k * 0.7),
-                p + Z * (1.06 - k * 1.89) + s * 0.13,
-                d * 0.065,
-                if j % 2 == 0 { ICE } else { FANG },
+                &[
+                    (p, 0.053),
+                    (p - Z * 0.34, 0.047),
+                    (
+                        p - Z * (0.87 - k) + s * 0.18 * (t * 3. + k * 5.).sin(),
+                        0.002,
+                    ),
+                ],
+                d,
+                0.48,
+                0x23536c,
+                0x83d2ab,
             );
         }
-        let p = d * 0.22 + Z * 0.29;
-        m.pipe(p, p - Z * 1.34 + 0.13 * s, 0.135, 0.001, SHELL, 8);
-        m.pipe(
-            p,
-            radial(a + TAU / 3.) * 0.22 + Z * 0.29,
-            0.022,
-            0.006,
-            ICE,
-            7,
-        );
     }
     face(m, Z * 0.51, 1.32, false, t, ICE);
 }
-// Offset spinning shell fragments, held around a stack of luminous orifices.
+// Soft lobes and trailing feelers hang from a pulsing bell.
 pub fn husk(m: &mut Mesh, t: f32) {
-    m.ball(Vec3::ZERO, v(0.47, 0.74, 0.48), VOID, 12);
-    for i in 0..5 {
-        let f = i as f32 - 2.;
-        let r = 0.64 - f * f * 0.068;
-        let h = Y * (f * 0.34 + 0.039 * (t * 3. + f).sin());
-        for j in 0..9 {
-            let a = j as f32 * TAU / 9. + t * 0.35 * f.cos() + f * 0.38;
-            let d = v(a.sin(), 0., a.cos());
-            let s = Y.cross(d);
-            let p = h + d * r;
-            blade(
-                m,
-                h + d * 0.21 - Y * 0.22,
-                p + s * 0.14,
-                p + d * 0.23 + Y * (0.53 + 0.13 * f),
-                s * 0.23,
-                ARC,
-            );
-            m.pipe(p - Y * 0.06, p + s * 0.24 - Y * 0.06, 0.022, 0.011, ARC, 6);
-        }
+    let breath = (t * 1.64).sin();
+    tissue(
+        m,
+        &[
+            (-Y * 0.74, 0.18),
+            (-Y * 0.44, 0.64),
+            (Y * 0.08, 0.77 + 0.07 * breath),
+            (Y * 0.61, 0.61),
+            (Y * 0.93, 0.31),
+            (Y, 0.001),
+        ],
+        Vec3::X,
+        0.96,
+        0x80416d,
+        0xd39a91,
+    );
+    for i in 0..15 {
+        let a = i as f32 * TAU / 15.;
+        let d = v(a.sin(), 0., a.cos());
+        let side = Y.cross(d);
+        let p = d * (0.71 + 0.062 * breath);
+        tissue(
+            m,
+            &[
+                (Y * 0.99, 0.04),
+                (Y * 0.62 + d * 0.52, 0.142),
+                (p, 0.21),
+                (p - Y * 0.36, 0.15),
+                (p * 1.19 - Y * 0.57, 0.034),
+            ],
+            side,
+            0.83,
+            0x723962,
+            0xe999a1,
+        );
+        let root = p - Y * 0.41;
+        tissue(
+            m,
+            &[
+                (root, 0.062),
+                (root - Y * 0.24 + side * 0.07, 0.044),
+                (root - Y * 0.49 + d * 0.14, 0.027),
+                (
+                    root - Y * (0.72 + 0.1 * a.cos()) + side * (a + 2. * t).sin() * 0.22,
+                    0.003,
+                ),
+            ],
+            side,
+            0.8,
+            0x5c2554,
+            0xdc6d99,
+        );
     }
-    face(m, Z * 0.73 + Y * 0.11, 1.49, true, t, ARC);
-    eye(m, Z * 1.06 + Y * 0.41, 0.097, 0., t + 2., ARC);
+    face(m, Z * 0.79 + Y * 0.11, 1.49, true, t, ARC);
+    eye(m, Z * 1.12 + Y * 0.41, 0.097, 0., t + 2., ARC);
 }
 // Local origin at sternum height. The same muzzle drives the bolt and barrel.
 pub fn muzzle(heavy: bool, kick: f32) -> Vec3 {
@@ -416,77 +505,185 @@ pub fn muzzle(heavy: bool, kick: f32) -> Vec3 {
 pub fn gunner(m: &mut Mesh, heavy: bool, t: f32, stride: Vec3, kick: f32) {
     let x = Vec3::X;
     let glow = if heavy { 0xff155a } else { 0x84ff29 };
-    let hide = if heavy { 0x602038 } else { 0x206765 };
-    let armor = if heavy { 0x693c54 } else { 0x457774 };
-    let sway = 0.025 * (t * 2.4).sin() + stride.y * 0.24;
-    let chest = Y * sway;
+    let hide = if heavy { 0xa34538 } else { 0x285954 };
+    let belly = if heavy { 0xf4a55e } else { 0x9cc590 };
+    let armor = if heavy { 0x643542 } else { 0x344644 };
+    let phase = t * if heavy { 1.65 } else { 2.65 };
+    let inhale = phase.sin();
+    let bulk = if heavy { 1.27 } else { 0.9 };
+    let chest = Y * (0.022 * inhale + stride.y * 0.24) + Z * if heavy { 0.07 } else { 0. };
     let gun = muzzle(heavy, kick);
-    m.ball(
-        chest,
-        v(if heavy { 0.4 } else { 0.28 }, 0.43, 0.23),
+    let head = chest
+        + if heavy {
+            v(0., 0.432, 0.225)
+        } else {
+            v(0., 0.56, 0.115)
+        };
+    tissue(
+        m,
+        &[
+            (v(0., -0.48, 0.), 0.045),
+            (v(0., -0.33, 0.), 0.235 * bulk),
+            (v(0., -0.14, -0.025), if heavy { 0.33 } else { 0.152 }),
+            (chest, 0.30 * bulk + 0.018 * inhale),
+            (chest + v(0., 0.19, -0.056), 0.36 * bulk),
+            (chest + v(0., 0.31, -0.1), if heavy { 0.37 } else { 0.18 }),
+            (head - Y * 0.1, 0.16 * bulk),
+            (head, 0.05),
+        ],
+        x,
+        0.75,
         hide,
-        12,
+        belly,
     );
-    m.ball(v(0., -0.34, 0.), v(0.26, 0.16, 0.19), VOID, 9);
     for side in [-1., 1.] {
-        let hip = v(side * 0.17, -0.31, 0.);
-        let foot = v(side * 0.26, -1.16, -side * 0.12)
+        let hip = v(side * 0.155 * bulk, -0.30, 0.);
+        let foot = v(side * 0.28 * bulk, -1.16, -side * 0.12)
             + side * v(stride.x, 0., stride.z)
             + Y * (side * stride.y).max(0.);
-        let knee = hip.lerp(foot, 0.4) + v(side * 0.08, 0., 0.24);
-        let ankle = knee.lerp(foot, 0.65) - Z * 0.27;
-        m.pipe(hip, knee, 0.148, 0.094, hide, 10);
-        m.ball(knee, v(0.11, 0.12, 0.12), armor, 8);
-        m.pipe(knee, ankle, 0.088, 0.063, SHELL, 9);
-        m.pipe(ankle, foot, 0.068, 0.072, hide, 8);
-        m.ball(foot, v(0.105, 0.08, 0.155), SHELL, 9);
-        for j in -1..=1 {
-            m.pipe(
-                foot,
-                foot + v(j as f32 * 0.112, -0.063, 0.24),
-                0.05,
-                0.005,
-                FANG,
-                6,
-            );
-        }
-        let shoulder = chest + v(side * 0.35, 0.17, 0.);
-        let elbow = v(side * 0.48, -0.15, 0.21);
-        let hand = gun + v(0., -0.11, if side < 0. { -1.08 } else { -0.58 });
-        m.pipe(shoulder, elbow, 0.105, 0.07, hide, 10);
-        m.pipe(elbow, hand, 0.098, 0.062, armor, 9);
-        m.ball(hand, Vec3::splat(0.093), VOID, 8);
-        for j in 0..3 {
-            let p = hand + Z * j as f32 * 0.041;
-            m.pipe(p, p + v(side * 0.093, 0.14, 0.), 0.024, 0.012, FANG, 5);
-        }
-        m.ball(
-            shoulder,
-            Vec3::splat(if heavy { 0.24 } else { 0.15 }),
-            armor,
-            10,
+        let knee = hip.lerp(foot, 0.44) + v(side * 0.09, 0., 0.21);
+        let heel = knee.lerp(foot, 0.68) - Z * 0.24;
+        tissue(
+            m,
+            &[
+                (hip + Y * 0.1, 0.07),
+                (hip, 0.16),
+                (hip.lerp(knee, 0.44), 0.164 * bulk),
+                (knee, 0.106 * bulk),
+                (knee.lerp(heel, 0.42), 0.113 * bulk),
+                (heel, 0.069 * bulk),
+                (foot + Y * 0.075, 0.071),
+                (foot + Z * 0.075, 0.086),
+                (foot + Z * 0.18, 0.014),
+            ],
+            x,
+            0.92,
+            hide,
+            belly,
         );
-        for j in 0..4 {
-            let root = chest - Y * j as f32 * 0.094;
-            let edge = root + v(side * (0.32 - 0.03 * j as f32), 0.11, 0.);
-            m.pipe(root + Z * 0.23, edge, 0.047, 0.064, armor, 9);
-            m.bead(root + Z * 0.247, 0.025, glow);
-            let base = shoulder - Z * j as f32 * 0.064;
-            blade(
+        for j in -1..=1 {
+            let toe = foot + v(j as f32 * 0.118, -0.035, 0.235);
+            tissue(
                 m,
-                base,
-                base + v(side * 0.12, 0.17, 0.),
-                base + v(
-                    side * (0.31 + j as f32 * 0.065),
-                    if heavy { 0.49 } else { 0.16 },
-                    -0.27,
-                ),
-                Z * 0.079,
-                armor,
+                &[
+                    (foot, 0.055),
+                    (toe - Y * 0.006, 0.036),
+                    (toe + v(j as f32 * 0.017, -0.034, 0.109), 0.001),
+                ],
+                x,
+                0.71,
+                belly,
+                FANG,
             );
+        }
+        let shoulder = chest + v(side * 0.34 * bulk, 0.17, 0.);
+        let elbow = v(side * 0.475 * bulk, -0.13, 0.2);
+        let hand = gun + v(0., -0.11, if side < 0. { -1.08 } else { -0.58 });
+        tissue(
+            m,
+            &[
+                (chest + Y * 0.165, 0.13),
+                (shoulder, 0.176 * bulk),
+                (shoulder.lerp(elbow, 0.54), 0.126 * bulk),
+                (elbow, 0.078 * bulk),
+                (elbow.lerp(hand, 0.32), 0.11 * bulk),
+                (hand.lerp(elbow, 0.17), 0.062),
+                (hand, 0.084),
+                (hand + Z * 0.094, 0.039),
+            ],
+            Z,
+            0.88,
+            hide,
+            belly,
+        );
+        for j in 0..3 {
+            let p = hand + Z * j as f32 * 0.044;
+            tissue(
+                m,
+                &[
+                    (p, 0.031),
+                    (p + v(side * 0.11, 0.052, 0.), 0.025),
+                    (p + v(side * 0.09, 0.16, 0.), 0.01),
+                ],
+                Z,
+                1.,
+                belly,
+                FANG,
+            );
+        }
+        if heavy {
+            // Thick asymmetric folds merge into a mantle of breathing pustules.
+            let hump = shoulder + v(-side * 0.072, 0.084, -0.166);
+            m.ball(hump, v(0.343, 0.297 + 0.016 * inhale, 0.36), hide, 13);
+            for j in 0..37 {
+                let a = j as f32 * 2.39996 + side;
+                let h = j as f32 / 37.;
+                let d = (1. - h * h).sqrt();
+                let p = hump + v(a.cos() * d, h, a.sin() * d) * v(0.316, 0.286, 0.348);
+                let r = (0.057 + 0.025 * (a * 7.).cos()) * (1. + 0.12 * (phase + a).sin());
+                m.ball(
+                    p,
+                    v(r, r * 1.28, r),
+                    if j % 4 == 0 { 0xe98c40 } else { 0x863332 },
+                    6,
+                );
+            }
+            for j in 0..4 {
+                let p = hump + v(side * 0.22, 0.18 - j as f32 * 0.096, 0.09);
+                tissue(
+                    m,
+                    &[
+                        (p, 0.096),
+                        (p + v(side * 0.155, 0.064, -0.13), 0.068),
+                        (p + v(side * 0.24, 0.21, -0.26), 0.002),
+                    ],
+                    Z,
+                    0.84,
+                    0xbd734e,
+                    0xebbe83,
+                );
+            }
+        } else {
+            // A loose fan of striped respiratory lobes streams off each shoulder.
+            for j in 0..7 {
+                let f = j as f32 / 6.;
+                let p = shoulder + v(-side * 0.095, 0.05, -0.16 * f);
+                let d = v(side * (0.26 + 0.28 * f), 0.51 - 0.67 * f, -0.29);
+                let bend = (phase + side + 4. * f).sin();
+                tissue(
+                    m,
+                    &[
+                        (p, 0.048),
+                        (p + d * 0.46, 0.102),
+                        (p + d * 0.81 + Y * 0.05 * bend, 0.067),
+                        (p + d + v(0., 0.092 * bend, -0.22), 0.003),
+                    ],
+                    v(side * (0.52 - 0.72 * f), -0.52, 0.),
+                    0.26,
+                    0x629463,
+                    0xf4c674,
+                );
+            }
+            for j in 0..3 {
+                let p = shoulder + v(side * 0.073, 0., -0.107 * j as f32);
+                let w = side * (phase + j as f32).sin();
+                tissue(
+                    m,
+                    &[
+                        (p, 0.035),
+                        (p + v(side * 0.26, 0.12, -0.17), 0.028),
+                        (p + v(side * 0.44, -0.16, -0.25), 0.019),
+                        (p + v(side * 0.47 + 0.1 * w, -0.55, -0.41), 0.011),
+                        (p + v(side * 0.33 + 0.17 * w, -0.73, -0.55), 0.002),
+                    ],
+                    Z,
+                    1.,
+                    0xaf803d,
+                    belly,
+                );
+            }
         }
     }
-    let head = chest + v(0., 0.52, 0.1);
     face(
         m,
         head,
@@ -504,8 +701,17 @@ pub fn gunner(m: &mut Mesh, heavy: bool, t: f32, stride: Vec3, kick: f32) {
         } else {
             head + v(s * 0.58, 0.31 + s.abs() * 0.09, -0.39)
         };
-        blade(m, base, top, tip, x * 0.067, armor);
+        tissue(
+            m,
+            &[(base, 0.057), (top, 0.055), (tip, 0.002)],
+            x,
+            0.46,
+            hide,
+            belly,
+        );
     }
+    let kind = m.kind;
+    m.kind += 0.3;
     m.block(gun - Z * 0.8, v(0.102, 0.136, 0.403), SHELL);
     m.pipe(gun - Z * 0.71, gun, 0.107, 0.061, glow, 12);
     for j in 0..6 {
@@ -516,5 +722,40 @@ pub fn gunner(m: &mut Mesh, heavy: bool, t: f32, stride: Vec3, kick: f32) {
         let p = gun + if heavy { Y } else { x } * side * 0.11;
         m.pipe(p - Z * 0.47, p + Z * 0.09, 0.078, 0.028, SHELL, 9);
         m.tube(p - Z * 0.34, p + Z * 0.08, 0.016, glow);
+    }
+    m.kind = kind;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn skin_tracks_joints_and_weapon_is_separate() {
+        for heavy in [true, false] {
+            let build = |time, stride| {
+                let mut mesh = Mesh {
+                    kind: 5.,
+                    ..Default::default()
+                };
+                gunner(&mut mesh, heavy, time, stride, 0.);
+                assert_eq!(mesh.kind, 5.);
+                assert!(mesh.v.iter().any(|v| v.kind > 5.15));
+                assert!(mesh
+                    .v
+                    .iter()
+                    .all(|v| v.p.is_finite() && v.skin.is_finite() && v.n.is_finite()));
+                mesh
+            };
+            let idle = build(0., Vec3::ZERO);
+            let moving = build(1.2, v(0.13, -0.14, 0.23));
+            assert!(
+                idle.v
+                    .iter()
+                    .zip(&moving.v)
+                    .filter(|(a, b)| a.skin == b.skin && a.p.distance(b.p) > 0.02)
+                    .count()
+                    > 300
+            );
+        }
     }
 }

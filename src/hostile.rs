@@ -210,7 +210,13 @@ impl Game {
     fn firing_position(&self, index: usize, person: usize, counter: bool) -> Vec3 {
         let a = self.aliens[index];
         let target = self.squad[person].pos;
-        let speed = a.kind.speed() * if counter { 0.62 } else { 1. };
+        let speed = a.kind.speed()
+            * if !a.kind.armed() && self.has(Project::Baffle) {
+                0.75
+            } else {
+                1.
+            }
+            * if counter { 0.62 } else { 1. };
         let mut best = (f32::MAX, a.pos);
         // Sample rings instead of stepping directly toward a diver. This lets
         // shooters flank obstacles and melee hunters fan out around the squad.
@@ -272,17 +278,25 @@ impl Game {
         let end = self.firing_position(index, victim, counter);
         let target = self.squad[victim].pos;
         let distance = end.xz().distance(target.xz());
-        let cover = distance <= a.kind.range() && a.kind != Knifefin && self.covered(end, target);
+        let range = a.kind.range()
+            - if a.kind.armed() && self.has(Project::Jammer) {
+                2.
+            } else {
+                0.
+            };
+        let cover = distance <= range && a.kind != Knifefin && self.covered(end, target);
         let power: u8 = if matches!(a.kind, Knifefin | Reaver) {
             3
         } else {
             2
         };
-        let damage = if distance > a.kind.range() {
+        let damage = if distance > range {
             0
         } else {
             power.saturating_sub(
-                counter as u8
+                counter as u8 * (1 + self.has(Project::Decoy) as u8)
+                    + (a.kind == Warden && self.has(Project::Weave)) as u8
+                    + (a.kind == Knifefin && self.has(Project::Gel)) as u8
                     + cover as u8 * (1 + self.has(Project::Reaver) as u8)
                     + (a.kind == Husk && self.has(Project::Husk)) as u8,
             )
@@ -299,7 +313,7 @@ impl Game {
             damage,
             counter,
             cover,
-            in_range: distance <= a.kind.range(),
+            in_range: distance <= range,
         });
         self.aim = false;
         self.notice = None;
@@ -345,9 +359,18 @@ impl Game {
             }
         }
         self.turn += 1;
-        let ap = 12 + 2 * self.has(Project::Warden) as i32;
+        let ap = self.base_ap();
+        let max = self.max_life();
+        let regen = self.has(Project::Regen) as u8;
+        let boost = 2 * self.has(Project::Adrenal) as i32;
         for u in &mut self.squad {
-            u.ap = if u.life > 0 { ap } else { 0 };
+            u.ap = if u.life > 0 {
+                let extra = if u.life < max { boost } else { 0 };
+                u.life = (u.life + regen).min(max);
+                ap + extra
+            } else {
+                0
+            };
         }
         for a in &mut self.aliens {
             a.reacted = false;

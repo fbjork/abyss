@@ -265,7 +265,7 @@ pub(super) fn overlay(m: &mut Mesh, g: &Game, vp: Mat4, aspect: f32) {
             if unit.life == 0 {
                 u.label(w - 118., y + 10., 13., 12., "KIA", color);
             } else {
-                for h in 0..4 {
+                for h in 0..g.max_life() {
                     u.rect(
                         w - 132. + 16. * h as f32,
                         y + 11.,
@@ -349,7 +349,7 @@ pub(super) fn overlay(m: &mut Mesh, g: &Game, vp: Mat4, aspect: f32) {
     u.rect(20., 799., 4., 80., AQUA, 1.);
     u.label(46., 817., 16., 18., NAMES[g.active], WHITE);
     u.label(46., 853., 10., 11., "HP", WHITE);
-    for j in 0..4 {
+    for j in 0..g.max_life() {
         u.rect(
             82. + j as f32 * 23.,
             851.,
@@ -447,7 +447,11 @@ pub(super) fn overlay(m: &mut Mesh, g: &Game, vp: Mat4, aspect: f32) {
         } else if member.ap < g.shot_cost() {
             "LOW AP"
         } else {
-            if g.shot_cost() == 3 {
+            if g.shot_cost() == 1 {
+                "F  FIRE  1 AP"
+            } else if g.shot_cost() == 2 {
+                "F  FIRE  2 AP"
+            } else if g.shot_cost() == 3 {
                 "F  FIRE  3 AP"
             } else {
                 "F  FIRE  4 AP"

@@ -322,7 +322,8 @@ impl Gpu {
                 blend: ui.then_some(BlendState::ALPHA_BLENDING),
                 write_mask: ColorWrites::ALL,
             })];
-            let attributes = vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32];
+            let attributes =
+                vertex_attr_array![0=>Float32x3,1=>Float32x3,2=>Float32x3,3=>Float32,4=>Float32x2];
             d.create_render_pipeline(&RenderPipelineDescriptor {
                 label: Some(if is_shadow {
                     "Shadow"

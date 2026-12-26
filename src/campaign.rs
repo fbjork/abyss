@@ -50,7 +50,7 @@ pub const SITES: [Site;4] = [
         points: &[(-2,2),(2,-1),(0,-3)],
         pos: (914.,400.),
         air: 3,
-        brief: "SONAR FOUND MARA. THE HUSKS ARE BREACHING HER SHELTER. FREE ALL THREE PODS AND WIPE OUT THE ASSAULT GROUP.",
+        brief: "SONAR FOUND MARA. THE REAVERS ARE BREACHING HER SHELTER. FREE ALL THREE PODS AND WIPE OUT THE ASSAULT GROUP.",
         log: "NINE LIGHTS RISE FROM THE SHELTER. MARA TAKES MY HAND. WE CUT THE RELAY BEFORE THE SIRENS CAN CALL ANOTHER CREW.",
     },
 ];
@@ -107,8 +107,8 @@ impl Level {
 }
 #[derive(Clone, Debug, PartialEq)]
 struct Station {
-    recovered: u8,
-    tech: u8,
+    recovered: u32,
+    tech: u32,
     level: Level,
     done: u8,
     alloy: u32,
@@ -127,14 +127,33 @@ impl Default for Station {
     }
 }
 impl Station {
+    fn has(&self, p: Project) -> bool {
+        self.tech & p.bit() != 0
+    }
+    fn points(&self) -> Option<u32> {
+        let spent: u32 = research::TREES[1..]
+            .iter()
+            .flatten()
+            .filter(|&&p| self.has(p))
+            .map(|p| p.price())
+            .sum();
+        (6 + 6 * self.done.count_ones()).checked_sub(spent)
+    }
+    fn captured(&self, p: Project) -> bool {
+        p.sample().map_or(true, |a| self.recovered & a.bit() != 0)
+    }
     fn available(&self, p: Project) -> bool {
         p.parent().map_or(true, |a| self.tech & a.bit() != 0)
-            && self.recovered & p.bit() != 0
+            && self.captured(p)
             && self.tech & p.bit() == 0
-            && self.alloy >= p.price()
+            && if p.tree() == 0 {
+                self.alloy >= p.price()
+            } else {
+                self.points().unwrap_or(0) >= p.price()
+            }
     }
     fn power(&self) -> i32 {
-        2 + 3 * self.rooms.contains(&5) as i32
+        2 + self.has(Project::Cells) as i32 + 3 * self.rooms.contains(&5) as i32
             - self.rooms.iter().filter(|&&r| (1..=4).contains(&r)).count() as i32
     }
     fn linked(&self) -> bool {
@@ -190,7 +209,7 @@ impl Station {
             Some("CLEAR RELAY 07")
         } else if i == 3 && self.done & 7 != 7 {
             Some("FINISH BOTH LEADS")
-        } else if i == 3 && !self.rooms.contains(&4) {
+        } else if i == 3 && !self.rooms.contains(&4) && !self.has(Project::Array) {
             Some("BUILD SONAR AT BASE")
         } else {
             None
@@ -198,13 +217,14 @@ impl Station {
     }
     fn air(&self, site: &Site) -> i32 {
         site.air
+            + self.has(Project::Scrub) as i32
             + (self.tech & Project::Siren.bit() != 0) as i32
             + self.rooms.contains(&1) as i32
             + (self.level == Level::Easy) as i32
     }
     fn encode(&self) -> String {
         format!(
-            "ABYSS3 {} {} {} {} {} {}",
+            "ABYSS4 {} {} {} {} {} {}",
             self.recovered,
             self.tech,
             self.level.name(),
@@ -219,14 +239,14 @@ impl Station {
     fn decode(data: &str) -> Option<Self> {
         let mut parts = data.split_whitespace();
         let version = parts.next()?;
-        let (recovered, tech): (u8, u8) = if version == "ABYSS3" {
+        let (recovered, tech): (u32, u32) = if matches!(version, "ABYSS3" | "ABYSS4") {
             (parts.next()?.parse().ok()?, parts.next()?.parse().ok()?)
         } else {
             (0, 0)
         };
         let level = match version {
             "ABYSS1" => Level::Normal,
-            "ABYSS2" | "ABYSS3" => match parts.next()? {
+            "ABYSS2" | "ABYSS3" | "ABYSS4" => match parts.next()? {
                 "EASY" => Level::Easy,
                 "NORMAL" => Level::Normal,
                 "HARD" => Level::Hard,
@@ -246,12 +266,16 @@ impl Station {
                 available |= research::recover(&hostile::wave(i));
             }
         }
-        let recovered = if version == "ABYSS3" {
+        let recovered = if matches!(version, "ABYSS3" | "ABYSS4") {
             recovered
         } else {
             available
         };
-        if recovered & !available != 0 || tech & !recovered != 0 {
+        if recovered & !available != 0
+            || tech & research::SAMPLES & !recovered != 0
+            || tech >> 28 != 0
+            || (version != "ABYSS4" && tech > 127)
+        {
             return None;
         }
         let s = Self {
@@ -262,6 +286,14 @@ impl Station {
             alloy,
             rooms,
         };
+        if s.points().is_none()
+            || research::TREES[1..]
+                .iter()
+                .flatten()
+                .any(|&p| s.has(p) && (!s.captured(p) || p.parent().is_some_and(|a| !s.has(a))))
+        {
+            return None;
+        }
         if !matches!(done, 0 | 1 | 3 | 5 | 7 | 15)
             || alloy > 500
             || rooms[4] != HUB
@@ -289,6 +321,7 @@ enum Action {
     Slot(usize),
     Module(u8),
     Study(Project),
+    Tree(usize),
     Deploy,
     Pause,
     Retry,
@@ -301,6 +334,7 @@ pub struct Campaign {
     checkpoint: Option<PathBuf>,
     started: bool,
     error: bool,
+    tree: usize,
     muted: bool,
 }
 impl Campaign {
@@ -338,6 +372,7 @@ impl Campaign {
             checkpoint,
             started: false,
             error: false,
+            tree: 0,
             muted: false,
         }
     }
@@ -361,10 +396,11 @@ impl Campaign {
         *g = Game::new();
         g.turn = 1;
         g.tech = self.station.tech;
-        if g.has(Project::Warden) {
-            for unit in &mut g.squad {
-                unit.ap += 2;
-            }
+        let hp = g.max_life();
+        let ap = g.base_ap() + 2 * g.has(Project::Fins) as i32;
+        for unit in &mut g.squad {
+            unit.life = hp;
+            unit.ap = ap;
         }
         g.aliens = hostile::wave(self.site);
         for a in &mut g.aliens {
@@ -388,7 +424,9 @@ impl Campaign {
         self.screen = Diving;
     }
     fn reward(&self) -> u32 {
-        45 + 20 * self.station.rooms.contains(&3) as u32
+        45 + 10 * self.station.has(Project::Refine) as u32
+            + (20 + 15 * self.station.has(Project::Drones) as u32)
+                * self.station.rooms.contains(&3) as u32
     }
     fn act(&mut self, a: Action, g: &mut Game) {
         use Action as A;
@@ -401,6 +439,7 @@ impl Campaign {
             A::New if self.screen == Title && (self.started || self.error) => self.screen = Confirm,
             A::New => self.screen = Difficulty,
             A::Start(level) => {
+                self.tree = 0;
                 self.station = Station {
                     level,
                     ..Station::default()
@@ -417,8 +456,11 @@ impl Campaign {
                 }
                 self.screen = Chart;
             }
+            A::Tree(i) if self.screen == Lab => self.tree = i,
             A::Study(p) if self.screen == Lab && self.station.available(p) => {
-                self.station.alloy -= p.price();
+                if p.tree() == 0 {
+                    self.station.alloy -= p.price();
+                }
                 self.station.tech |= p.bit();
                 self.save();
             }
@@ -500,6 +542,8 @@ impl Campaign {
             (Chart | Base | Report, K::KeyL) => A::Lab,
             (Lab, K::Escape | K::KeyB) => A::Base,
             (Lab, K::KeyM) => A::Chart,
+            (Lab, K::Tab | K::ArrowRight) => A::Tree((self.tree + 1) % 4),
+            (Lab, K::ArrowLeft) => A::Tree((self.tree + 3) % 4),
             (Lab, key) => {
                 let keys = [
                     K::Digit1,
@@ -513,7 +557,7 @@ impl Campaign {
                 let Some(i) = keys.iter().position(|&k| k == key) else {
                     return false;
                 };
-                A::Study(research::PROJECTS[i])
+                A::Study(research::TREES[self.tree][i])
             }
             (Chart | Report, K::KeyB) => A::Base,
             (Chart, K::Tab) => A::Site((self.site + 1) % 4),
@@ -670,6 +714,11 @@ pub fn preview(inst: &wgpu::Instance, assault: bool) {
         c.act(Action::Study(p), &mut g);
     }
     shot("lab.png", &c, &g);
+    for i in 1..4 {
+        c.act(Action::Tree(i), &mut g);
+        c.key(&mut g, K::Digit1);
+        shot(&format!("dive-lab-{i}.png"), &c, &g);
+    }
 }
 
 #[cfg(test)]
@@ -677,6 +726,107 @@ mod tests {
     use super::*;
     fn click(c: &mut Campaign, g: &mut Game, x: f32, y: f32) {
         c.click(g, vec2(x / 800. - 1., 1. - y / 450.), 16. / 9.);
+    }
+    #[test]
+    fn all_projects_are_reachable_before_the_finale() {
+        let mut seen = 0;
+        for (tree, branch) in research::TREES.iter().enumerate() {
+            let mut c = Campaign::fresh(None);
+            let mut g = Game::new();
+            c.screen = Lab;
+            c.station.done = 7;
+            c.station.recovered = 127;
+            c.station.alloy = 205;
+            c.act(Action::Tree(tree), &mut g);
+            for (slot, &p) in branch.iter().enumerate() {
+                assert_eq!((p.tree(), p.slot()), (tree, slot));
+                assert_eq!(seen & p.bit(), 0);
+                seen |= p.bit();
+                assert!(c.station.available(p), "{p:?}");
+                c.act(Action::Study(p), &mut g);
+                assert!(!c.station.available(p));
+                c.station = Station::decode(&c.station.encode()).unwrap();
+            }
+            assert!(c.station.alloy >= 50);
+            assert_eq!(c.station.points(), Some(if tree == 0 { 24 } else { 5 }));
+        }
+        assert_eq!(seen, (1 << 28) - 1);
+    }
+    #[test]
+    fn lab_navigation_costs_and_save_validation() {
+        let mut c = Campaign::fresh(None);
+        let mut g = Game::new();
+        c.screen = Lab;
+        click(&mut c, &mut g, 350., 170.);
+        assert_eq!(c.tree, 1);
+        c.key(&mut g, K::Digit1);
+        c.key(&mut g, K::Digit2);
+        c.key(&mut g, K::Digit4);
+        assert_eq!(c.station.points(), Some(0));
+        assert_eq!(c.station.alloy, 70);
+        c.key(&mut g, K::Tab);
+        c.key(&mut g, K::Digit1);
+        assert!(!c.station.has(Project::Loader));
+        c.station.done = 1;
+        c.station.recovered = research::recover(&hostile::wave(0));
+        assert_eq!(c.station.points(), Some(6));
+        c.key(&mut g, K::Digit1);
+        assert!(c.station.has(Project::Loader));
+        c.key(&mut g, K::ArrowLeft);
+        assert_eq!(c.tree, 1);
+        let saved = c.station.encode();
+        assert_eq!(Station::decode(&saved), Some(c.station.clone()));
+        c.station.tech |= Project::Regen.bit();
+        assert!(Station::decode(&c.station.encode()).is_none());
+        c.station.tech = research::TREES[1].iter().fold(0, |b, p| b | p.bit());
+        assert_eq!(c.station.points(), None);
+        assert!(Station::decode(&c.station.encode()).is_none());
+    }
+    #[test]
+    fn training_heals_survivors_and_rewards_each_pod_once() {
+        let mut c = Campaign::fresh(None);
+        let mut g = Game::new();
+        c.station.tech = research::TREES[1].iter().fold(0, |b, p| b | p.bit());
+        c.deploy(&mut g);
+        assert_eq!((g.squad[0].life, g.squad[0].ap), (5, 15));
+        g.squad[0].life = 2;
+        g.squad[1].life = 0;
+        let point = SITES[0].points[0];
+        for _ in 0..2 {
+            g.squad[0].pos = tile(point.0, point.1);
+            g.path.push_back(point);
+            g.update(0.05);
+        }
+        assert_eq!((g.squad[0].life, g.squad[0].ap), (3, 18));
+        g.alien_turn(g.aliens.len());
+        assert_eq!((g.squad[0].life, g.squad[0].ap), (4, 15));
+        assert_eq!((g.squad[1].life, g.squad[1].ap), (0, 0));
+        assert_eq!((g.squad[2].life, g.squad[2].ap), (5, 13));
+    }
+    #[test]
+    fn arsenal_and_system_upgrades_apply_to_the_dive() {
+        let mut c = Campaign::fresh(None);
+        let mut g = Game::new();
+        c.station.tech = research::TREES[2..]
+            .iter()
+            .flatten()
+            .fold(0, |b, p| b | p.bit());
+        c.station.done = 7;
+        c.station.rooms[1] = 3;
+        assert_eq!(c.station.power(), 2);
+        assert_eq!(c.reward(), 90);
+        c.site = 3;
+        c.deploy(&mut g);
+        assert_eq!(g.dive.unwrap().air, 4);
+        assert_eq!(g.shot_cost(), 3);
+        g.toggle_aim();
+        g.fire();
+        g.update(0.8);
+        assert_eq!(g.aliens[0].hp, 2);
+        assert_eq!(g.shot_cost(), 4);
+        g.update(2.);
+        g.cycle();
+        assert_eq!(g.shot_cost(), 3);
     }
     #[test]
     fn older_research_remains_active() {

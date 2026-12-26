@@ -31,7 +31,7 @@ fn globe(time: f32) -> (f32, f32, f32, f32) {
     (1115., 450., 373., -0.56 + 0.17 * (time * 0.085).sin())
 }
 struct Game {
-    tech: u8,
+    tech: u32,
     dive: Option<campaign::Dive>,
     yaw: f32,
     zoom: f32,
@@ -58,6 +58,12 @@ struct Game {
 impl Game {
     fn has(&self, p: Project) -> bool {
         self.tech & p.bit() != 0
+    }
+    fn max_life(&self) -> u8 {
+        HEALTH + self.has(Project::Trauma) as u8
+    }
+    fn base_ap(&self) -> i32 {
+        12 + 2 * self.has(Project::Warden) as i32 + self.has(Project::Drills) as i32
     }
     fn route(&self) -> VecDeque<Cell> {
         let start = self.squad[self.active].cell;
@@ -122,6 +128,7 @@ impl Game {
                     vec3(-0.16, 0., 5.65),
                     vec3(1.38, 0., -5.72),
                 ][i],
+                loaded: true,
                 ap: 12,
                 life: 4,
             }),
@@ -283,10 +290,25 @@ impl Game {
             if step >= delta.length() {
                 self.squad[self.active].pos = tile(x, y);
                 self.squad[self.active].cell = self.path.pop_front().unwrap();
+                let mut rescued = false;
                 if let Some(d) = &mut self.dive {
                     for (i, &point) in campaign::SITES[d.site].points.iter().enumerate() {
-                        if point == (x, y) {
+                        if point == (x, y) && d.found & (1 << i) == 0 {
+                            rescued = true;
                             d.found |= 1 << i;
+                        }
+                    }
+                    if rescued {
+                        if self.has(Project::Rescue) {
+                            self.squad[self.active].ap += 3;
+                        }
+                        if self.has(Project::Triage) {
+                            let hp = self.max_life();
+                            for u in &mut self.squad {
+                                if u.life > 0 {
+                                    u.life = (u.life + 1).min(hp);
+                                }
+                            }
                         }
                     }
                     self.intercept();
@@ -487,12 +509,14 @@ fn main() {
         campaign::preview(&inst, assault);
         return;
     }
+    let species = std::env::args().any(|x| x == "--species");
     let combat_tour = std::env::args().any(|x| x == "--combat-tour");
     let aim_capture = std::env::args().any(|x| x == "--aim");
     let previews = std::env::args().any(|x| x == "--aim-preview");
     let tour = std::env::args().any(|x| x == "--tour");
     let retina = std::env::args().any(|x| x == "--retina");
     if combat_tour
+        || species
         || aim_capture
         || previews
         || tour
@@ -501,6 +525,8 @@ fn main() {
     {
         let (w, h) = if combat_tour {
             (768, 432)
+        } else if species {
+            (1280, 720)
         } else if tour || previews {
             (960, 540)
         } else if retina {
@@ -516,6 +542,18 @@ fn main() {
         );
         let tex = texture(&g.device, w, h, g.format, wgpu::TextureUsages::COPY_SRC);
         let view = tex.create_view(&Default::default());
+        if species {
+            use hostile::Species::*;
+            game.ui = false;
+            game.aim = true;
+            for kind in [Warden, Reaver, Siren, Knifefin, Husk] {
+                game.aliens[0] = hostile::Alien::new(kind, -1.45, -3.1);
+                game.aliens[0].yaw = -0.65;
+                game.render(&g, &view, w, h);
+                g.capture(&tex, w, h, &format!("dive-species-{}.png", kind.name()));
+            }
+            return;
+        }
         if combat_tour {
             std::fs::create_dir_all("combat").unwrap();
             for frame in 0..84 {

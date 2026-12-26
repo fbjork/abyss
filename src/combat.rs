@@ -5,6 +5,7 @@ pub const HEALTH: u8 = 4;
 pub const START: [Cell; 4] = [(-2, 3), (-2, 7), (3, 5), (-2, -5)];
 #[derive(Clone, Copy)]
 pub struct Member {
+    pub loaded: bool,
     pub pos: Vec3,
     pub gait: crate::motion::Gait,
     pub cell: Cell,
@@ -72,6 +73,7 @@ impl Game {
     }
     pub fn shot_cost(&self) -> i32 {
         self.dive.map_or(COST, |d| d.cost)
+            - (self.has(Project::Loader) && self.squad[self.active].loaded) as i32
     }
     pub fn fire(&mut self) {
         let unit = self.squad[self.active];
@@ -83,6 +85,7 @@ impl Game {
         let dir = (target - from).normalize_or_zero();
         let end = target - dir * (from.distance(target) * 0.5).min(0.53);
         self.squad[self.active].ap -= self.shot_cost();
+        self.squad[self.active].loaded = false;
         self.notice = None;
         self.sounds.push(Cue::Rifle);
         self.shot = Some(Shot {
@@ -99,8 +102,17 @@ impl Game {
             if before < s.flight && s.elapsed >= s.flight {
                 let a = &mut self.aliens[self.lock];
                 let bonus = self.tech & Project::Rifle.bit() != 0 && a.hp == a.max_hp;
-                a.hp = a.hp.saturating_sub(1 + bonus as u8);
+                let exploit = match a.kind {
+                    hostile::Species::Husk => Project::Bore.bit(),
+                    hostile::Species::Siren => Project::Barbs.bit(),
+                    _ => 0,
+                };
+                a.hp =
+                    a.hp.saturating_sub(1 + bonus as u8 + (self.tech & exploit != 0) as u8);
                 if a.hp == 0 {
+                    if self.tech & Project::Siphon.bit() != 0 {
+                        self.squad[self.active].ap += 2;
+                    }
                     a.death = Some(self.time - (s.elapsed - s.flight));
                     self.sounds.push(Cue::Death(a.kind));
                 }
