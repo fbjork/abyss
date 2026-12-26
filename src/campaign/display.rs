@@ -25,6 +25,156 @@ fn ring(u: &mut Panel, p: Vec2, r: f32, color: u32, width: f32) {
         u.line(v(i), v(i + 1), width, color);
     }
 }
+fn node(p: Project) -> [f32; 4] {
+    use Project::*;
+    let (col, row) = match p {
+        Siren => (0., 0.5),
+        Fin => (1., 0.),
+        Husk => (1., 1.),
+        Warden => (2., 0.),
+        Reaver => (2., 1.),
+        Rifle => (3., 0.),
+        Lance => (3., 1.),
+    };
+    [72. + 386. * col, 235. + 290. * row, 298., 233.]
+}
+fn emblem(u: &mut Panel, p: Project, o: Vec2, c: u32) {
+    use Project::*;
+    let mut path = |points: &[(i16, i16)], w: f32| {
+        let v = |(x, y): (i16, i16)| o + vec2(x as f32, y as f32);
+        for pair in points.windows(2) {
+            u.line(v(pair[0]), v(pair[1]), w, c);
+        }
+    };
+    match p {
+        Siren => {
+            for i in -2i16..=2 {
+                let x = i * 10;
+                let h = 30 - i.abs() * 5;
+                path(&[(x - 3, -h), (x + 3, -8), (x - 3, 8), (x + 2, h)], 4.);
+            }
+        }
+        Fin => {
+            path(
+                &[
+                    (-34, 0),
+                    (-16, -14),
+                    (0, -18),
+                    (16, -14),
+                    (34, 0),
+                    (16, 14),
+                    (0, 18),
+                    (-16, 14),
+                    (-34, 0),
+                ],
+                3.,
+            );
+            path(&[(-21, -22), (0, -30), (21, -22)], 3.);
+            ring(u, o, 11., c, 3.);
+            u.line(o - Vec2::Y * 6., o + Vec2::Y * 6., 4., c);
+        }
+        Husk => {
+            for i in 0..3 {
+                let y = i * 16;
+                path(
+                    &[
+                        (-28, -22 + y),
+                        (0, -9 + y),
+                        (28, -22 + y),
+                        (24, -11 + y),
+                        (0, y),
+                        (-24, -11 + y),
+                        (-28, -22 + y),
+                    ],
+                    3.,
+                );
+            }
+        }
+        Warden => {
+            path(&[(-22, 24), (-13, -6), (16, -24), (6, 8), (-22, 24)], 3.);
+            path(&[(-15, 16), (12, -17)], 3.);
+            ring(u, o + vec2(-22., 24.), 6., c, 3.);
+            ring(u, o + vec2(16., -24.), 6., c, 3.);
+        }
+        Reaver => {
+            path(
+                &[
+                    (0, -30),
+                    (27, -18),
+                    (22, 8),
+                    (0, 30),
+                    (-22, 8),
+                    (-27, -18),
+                    (0, -30),
+                ],
+                4.,
+            );
+            path(&[(-23, -14), (0, 4), (23, -14)], 3.);
+            path(&[(0, -27), (0, 27)], 3.);
+        }
+        Rifle => {
+            path(
+                &[
+                    (-34, 18),
+                    (-15, -1),
+                    (-18, -5),
+                    (-6, -17),
+                    (1, -11),
+                    (21, -29),
+                    (28, -22),
+                    (8, -4),
+                    (12, 1),
+                    (-4, 15),
+                    (-11, 9),
+                    (-27, 27),
+                    (-34, 18),
+                ],
+                3.,
+            );
+            path(&[(-8, 13), (5, 25), (10, 20), (1, 11)], 4.);
+            path(&[(5, -2), (-4, 6)], 4.);
+        }
+        Lance => {
+            path(&[(-28, 28), (20, -20)], 5.);
+            path(
+                &[(-8, -2), (7, -19), (30, -30), (19, -7), (2, 8), (-8, -2)],
+                3.,
+            );
+            path(&[(-28, 7), (-7, 28)], 4.);
+        }
+    }
+}
+
+fn signals(u: &mut Panel, time: f32) {
+    let (cx, cy, r, meridian) = crate::globe(time);
+    for (i, (lat, lon, name)) in [
+        (46_f32, -35_f32, "01  NORTH ATLANTIC"),
+        (21., -63., "02  PUERTO RICO"),
+        (-11., -14., "03  ASCENSION"),
+        (-44., -39., "04  SOUTH ATLANTIC"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let lat = lat.to_radians();
+        let x = (lon.to_radians() - meridian).sin() * lat.cos();
+        let p = vec2(cx + x * r, cy - r * lat.sin());
+        let q = p + vec2(34., -34.);
+        let red = 0xff6446;
+        let wave = (time * 0.54 + i as f32 * 0.27).fract();
+        ring(u, p, 13. + wave * 18., red, 2.6 - 2. * wave);
+        ring(u, p, 10., red, 2.5);
+        u.rect(p.x - 4., p.y - 4., 8., 8., 0xff9473, 1.);
+        u.line(p + vec2(9., -9.), q, 1.8, red);
+        let width = 18. + name.len() as f32 * 11.;
+        let left = q.x;
+        u.rect(left, q.y - 25., width, 25., DARK, 0.94);
+        u.rect(left, q.y, width, 2., red, 1.);
+        u.label(left + 9., q.y - 19., 12., 11., name, WHITE);
+    }
+    u.label(915., 852., 13., 13., "04   ALIEN BASES DETECTED", 0xff8763);
+}
+
 fn paragraph(u: &mut Panel, x: f32, y: f32, width: usize, text: &str) {
     let mut line = String::new();
     let mut y = y;
@@ -115,14 +265,9 @@ impl Campaign {
                 );
                 add([1302., 34., 200., 56.], "MENU", A::Title, false);
                 if self.screen == Lab {
-                    for (i, p) in research::PROJECTS.into_iter().enumerate() {
+                    for p in research::PROJECTS {
                         if self.station.available(p) {
-                            add(
-                                [1190., 238. + i as f32 * 82., 312., 54.],
-                                &format!("STUDY  {} ALLOY", p.price()),
-                                A::Study(p),
-                                false,
-                            );
+                            add(node(p), "", A::Study(p), false);
                         }
                     }
                 } else if self.screen == Chart {
@@ -222,6 +367,7 @@ impl Campaign {
                         (1.16 - i as f32 / 78.).clamp(0., 0.76),
                     );
                 }
+                signals(u, time);
                 for j in 0..3 {
                     let point = |i: f32| {
                         vec2(
@@ -301,7 +447,7 @@ impl Campaign {
                         _ => {}
                     }
                 }
-                u.label(118., 436., 23., 29., self.station.level.name(), CYAN);
+                u.label(118., 436., 23., 29., "THE NINTH BELL", CYAN);
                 u.label(
                     116.,
                     803.,
@@ -337,7 +483,7 @@ impl Campaign {
                     u.rect(0., 119., 1047., 715., WHITE, 2.);
                     self.chart(u, time, p);
                 } else if self.screen == Lab {
-                    self.lab(u);
+                    self.lab(u, p);
                 } else {
                     self.base(u, p);
                 }
@@ -607,66 +753,127 @@ impl Campaign {
             );
         }
     }
-    fn lab(&self, u: &mut Panel) {
-        u.label(76., 149., 26., 24., "NEREID LAB", WHITE);
+    fn lab(&self, u: &mut Panel, cursor: Vec2) {
+        let st = &self.station;
+        u.label(74., 156., 26., 24., "RESEARCH TREE", WHITE);
         u.label(
-            414.,
-            157.,
+            494.,
+            164.,
             15.,
             14.,
-            "WIN DIVES TO RECOVER SPECIMENS AND WEAPONS",
+            "RECOVER SAMPLES     STUDY FROM LEFT TO RIGHT",
+            DIM,
+        );
+        u.label(
+            1262.,
+            164.,
+            15.,
+            14.,
+            &format!("{} OF 7 STUDIED", st.tech.count_ones()),
             CYAN,
         );
-        u.label(
-            1190.,
-            157.,
-            15.,
-            14.,
-            &format!("{} OF 7 STUDIED", self.station.tech.count_ones()),
-            AMBER,
-        );
-        for (i, p) in research::PROJECTS.into_iter().enumerate() {
-            let (name, bonus) = p.info();
-            let y = 224. + 82. * i as f32;
-            let unlocked = self.station.recovered & p.bit() != 0;
-            let done = self.station.tech & p.bit() != 0;
-            let ink = if done {
+        for p in research::PROJECTS {
+            let Some(parent) = p.parent() else {
+                continue;
+            };
+            let [x, y, _, h] = node(p);
+            let [a, b, w, _] = node(parent);
+            let mid = (a + w + x) * 0.5;
+            let entry = vec2(x, y + h / 2.);
+            let ink = if st.tech & parent.bit() != 0 {
                 CYAN
-            } else if unlocked {
+            } else {
+                STEEL
+            };
+            for pair in [
+                vec2(a + w, b + h / 2.),
+                vec2(mid, b + h / 2.),
+                vec2(mid, entry.y),
+                entry,
+            ]
+            .windows(2)
+            {
+                u.line(pair[0], pair[1], 3., ink);
+            }
+            for s in [-1., 1.] {
+                u.line(entry - vec2(24., s * 7.), entry - vec2(15., 0.), 3., ink);
+            }
+        }
+        for (i, p) in research::PROJECTS.into_iter().enumerate() {
+            let [x, y, w, h] = node(p);
+            let (name, benefit) = p.info();
+            let done = st.tech & p.bit() != 0;
+            let captured = st.recovered & p.bit() != 0;
+            let ready = st.available(p);
+            let hover = ready && (x..x + w).contains(&cursor.x) && (y..y + h).contains(&cursor.y);
+            let ink = if hover {
                 WHITE
+            } else if done {
+                CYAN
+            } else if ready {
+                AMBER
             } else {
                 DIM
             };
-            u.rect(76., y, 1448., 80., BLUE, if unlocked { 0.8 } else { 0.32 });
-            u.rect(76., y, 4., 80., ink, 1.);
-            u.label(102., y + 31., 18., 16., &format!("0{}", i + 1), ink);
-            u.label(
-                181.,
-                y + 15.,
-                12.,
-                11.,
-                if i >= 5 { "WEAPON" } else { "SPECIMEN" },
-                DIM,
+            let border = if ready || done { ink } else { STEEL };
+            u.rect(x, y, w, h, border, 1.);
+            u.rect(
+                x + 2.,
+                y + 2.,
+                w - 4.,
+                h - 4.,
+                if done || hover { BLUE } else { DARK },
+                1.,
             );
-            u.label(181., y + 41., 18., 16., name, ink);
-            u.label(534., y + 31., 16., 15., bonus, ink);
-            if !self.station.available(p) {
-                let status = if done {
-                    "ACTIVE".to_owned()
-                } else if unlocked {
-                    format!("NEED {} ALLOY", p.price())
-                } else {
-                    "NOT RECOVERED".to_owned()
-                };
+            u.label(x + 15., y + 16., 13., 12., &format!("0{}", i + 1), ink);
+            let center = vec2(x + w / 2., y + 53.);
+            ring(u, center, 41., STEEL, 1.5);
+            emblem(u, p, center, ink);
+            let mut centered = |text: &str, dy: f32, sz: f32, color| {
                 u.label(
-                    1214.,
-                    y + 31.,
-                    16.,
-                    15.,
-                    &status,
-                    if unlocked && !done { AMBER } else { ink },
-                );
-            }
+                    x + (w - text.len() as f32 * sz) * 0.5,
+                    y + dy,
+                    sz,
+                    sz,
+                    text,
+                    color,
+                )
+            };
+            centered(name, 107., 16., if captured { WHITE } else { DIM });
+            let split = benefit
+                .match_indices(' ')
+                .min_by_key(|(j, _)| j.abs_diff(benefit.len() / 2))
+                .unwrap()
+                .0;
+            centered(&benefit[..split], 142., 12., DIM);
+            centered(&benefit[split + 1..], 160., 12., DIM);
+            let status = if done {
+                "ACTIVE".into()
+            } else if !captured {
+                "NOT RECOVERED".into()
+            } else if let Some(parent) = p.parent().filter(|a| st.tech & a.bit() == 0) {
+                format!("NEEDS 0{}", parent as usize + 1)
+            } else if ready {
+                format!("STUDY   {} ALLOY", p.price())
+            } else {
+                format!("NEED {} ALLOY", p.price())
+            };
+            u.rect(
+                x + 2.,
+                y + h - 43.,
+                w - 4.,
+                41.,
+                if ready { ink } else { border },
+                if ready { 1. } else { 0.28 },
+            );
+            u.label(
+                x + (w - status.len() as f32 * 14.) / 2.,
+                y + 204.,
+                14.,
+                14.,
+                &status,
+                if ready { DARK } else { ink },
+            );
         }
     }
     fn base(&self, u: &mut Panel, p: Vec2) {

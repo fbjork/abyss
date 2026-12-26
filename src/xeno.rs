@@ -31,6 +31,194 @@ fn blade(m: &mut Mesh, root: Vec3, mid: Vec3, tip: Vec3, width: Vec3, c: u32) {
     }
     m.pipe(mid - width, tip, width.length() * 0.064, 0.002, c, 5);
 }
+// Deep sockets and slitted pupils. The lids close over each eye in a short pulse.
+fn eye(m: &mut Mesh, p: Vec3, r: f32, tilt: f32, t: f32, iris: u32) {
+    let first = m.v.len();
+    let open = 1. - 0.94 * ((t * 1.37).cos().max(0.)).powi(96);
+    m.ball(p, v(1.18, 0.75, 0.63) * r, 0x100d1a, 9);
+    let lens = p + Z * r * 0.45;
+    m.ball(lens, v(1., 0.61 * open, 0.51) * r, 0x050817, 10);
+    m.ball(
+        lens + Z * r * 0.33,
+        v(0.49, 0.385 * open, 0.24) * r,
+        iris,
+        9,
+    );
+    m.ball(
+        lens + Z * r * 0.55,
+        v(0.14, 0.395 * open, 0.13) * r,
+        0x070311,
+        7,
+    );
+    m.bead(
+        lens + v(-0.28, 0.21 * open, 0.57) * r,
+        r * 0.116 * open,
+        0xfffffa,
+    );
+    for s in [-1., 1.] {
+        let pt = |j: f32| {
+            let a = j * TAU / 20.;
+            p + v(1.07 * a.cos(), s * 0.57 * a.sin(), 0.5 * a.sin()) * r
+        };
+        for j in 0..10 {
+            m.tube(
+                pt(j as f32),
+                pt((j + 1) as f32),
+                r * if s > 0. { 0.21 } else { 0.12 },
+                RIDGE,
+            );
+        }
+    }
+    let yaw = Quat::from_rotation_y(m.yaw);
+    let q = yaw * Quat::from_rotation_z(tilt) * yaw.inverse();
+    let origin = m.origin + yaw * p;
+    for v in &mut m.v[first..] {
+        v.p = origin + q * (v.p - origin);
+        v.n = q * v.n;
+    }
+}
+
+fn face(m: &mut Mesh, p: Vec3, size: f32, heavy: bool, t: f32, glow: u32) {
+    let first = m.v.len();
+    let bone = if heavy { 0xbb8c83 } else { 0x88b7ae };
+    let skin = if heavy { 0x784558 } else { 0x407974 };
+    let at = |x, y, z| p + size * v(x, y, z);
+    let gape = 0.032 * (1. + (t * 2.8).sin());
+    m.ball(p, v(0.254, 0.318, 0.26) * size, skin, 17);
+    m.ball(at(0., 0.13, -0.11), v(0.27, 0.236, 0.34) * size, skin, 13);
+    m.ball(
+        at(0., -0.171, 0.184),
+        v(0.145, 0.098 + gape, 0.104) * size,
+        0x200c18,
+        10,
+    );
+    m.ball(
+        at(0., -0.254 - gape, 0.168),
+        v(0.136, 0.077, 0.123) * size,
+        skin,
+        9,
+    );
+    for side in [-1., 1.] {
+        let pt = |x: f32, y, z| at(side * x, y, z);
+        m.ball(
+            pt(0.181, -0.069, 0.123),
+            v(0.088, 0.146, 0.11) * size,
+            skin,
+            10,
+        );
+        eye(
+            m,
+            pt(0.128, 0.032, 0.213),
+            0.085 * size,
+            side * 0.58,
+            t + 1.,
+            glow,
+        );
+        if heavy {
+            eye(
+                m,
+                pt(0.185, 0.149, 0.146),
+                0.044 * size,
+                side * 0.73,
+                t + 1.1,
+                glow,
+            );
+        }
+        // Follow the curve of the skull from the inner brow to the swept-back temple.
+        for j in 0..5 {
+            let h = j as f32 * 0.039;
+            let ridge = |k: usize| {
+                let a = k as f32 * 0.15;
+                let y = 0.049 + h + 0.096 * a.sin() + 0.01 * (3. * a).sin();
+                let radius = (1. - (y / 0.371).powi(2)).max(0.1).sqrt();
+                pt(
+                    0.028 + 0.257 * a.sin() * radius,
+                    y,
+                    0.283 * a.cos() * radius - 0.015,
+                )
+            };
+            for k in 0..13 {
+                let w = if j == 0 { 0.037 } else { 0.015 };
+                let radius = |k: usize| size * w * (1. - 0.055 * k as f32);
+                m.pipe(
+                    ridge(k),
+                    ridge(k + 1),
+                    radius(k),
+                    radius(k + 1),
+                    if j == 0 { bone } else { skin },
+                    7,
+                );
+            }
+        }
+        // Grooves along the jaw, with a darker membrane behind them.
+        for j in 0..5 {
+            let h = j as f32 * 0.027;
+            let a = pt(0.247, -0.012 - h, 0.142 - h * 0.4);
+            let b = pt(0.208, -0.062 - h, 0.215);
+            let c = pt(0.126, -0.097 - h, 0.253);
+            m.pipe(a, b, 0.017 * size, 0.013 * size, skin, 6);
+            m.pipe(b, c, 0.013 * size, 0.006 * size, bone, 6);
+        }
+        m.ball(
+            pt(0.038, -0.079, 0.25),
+            v(0.017, 0.031, 0.018) * size,
+            VOID,
+            6,
+        );
+        let joint = pt(0.158 + gape, -0.231, 0.289);
+        m.pipe(
+            pt(0.208, -0.083, 0.141),
+            joint,
+            0.053 * size,
+            0.037 * size,
+            skin,
+            10,
+        );
+        m.pipe(
+            joint,
+            pt(0.074, -0.351 - gape, 0.36),
+            0.037 * size,
+            0.002 * size,
+            bone,
+            9,
+        );
+        for j in 0..4 {
+            let a = 0.016 + j as f32 * 0.029;
+            let z = 0.292 - a * a * 2.;
+            m.pipe(
+                pt(a, -0.105, z),
+                pt(
+                    a * 0.92,
+                    -0.15 - a * 0.44 - (j % 2) as f32 * 0.034,
+                    z + 0.026,
+                ),
+                size * 0.019,
+                size * 0.001,
+                FANG,
+                7,
+            );
+            m.pipe(
+                pt(a, -0.244 - gape, z),
+                pt(a * 1.07, -0.205 - gape + 0.018 * (j % 2) as f32, z + 0.018),
+                size * 0.014,
+                size * 0.001,
+                FANG,
+                6,
+            );
+        }
+    }
+    // Break up the sheen with mottling fixed in skull space.
+    let yaw = Quat::from_rotation_y(m.yaw);
+    for vert in &mut m.v[first..] {
+        if vert.c.max_element() < 0.98 {
+            let local = (yaw.inverse() * (vert.p - m.origin) - p) / size;
+            let striae = (local.y * 112. + (local.z * 42.).sin() * 2. + local.x.abs() * 35.).sin();
+            let spots = (local.x * 83.).cos() * (local.y * 55. + local.z * 72.).sin();
+            vert.c *= 0.84 + 0.13 * striae + 0.25 * spots;
+        }
+    }
+}
+
 // Three counter-rotating ranks surround a suspended incandescent cleft.
 pub fn siren(m: &mut Mesh, t: f32) {
     let breath = (t * 1.34).sin();
@@ -107,6 +295,21 @@ pub fn siren(m: &mut Mesh, t: f32) {
     m.ball(Z * 0.57, v(0.185, 0.26, 0.14), VOID, 18);
     m.ball(Z * 0.71, v(0.036 + 0.014 * breath, 0.231, 0.038), FIRE, 14);
     m.ball(Z * 0.744, v(0.009, 0.164, 0.01), 0xffefa2, 9);
+    for s in [-1., 1.] {
+        for i in 0..3 {
+            let a = 0.36 + i as f32 * 0.4;
+            let p = v(s * 0.68 * a.sin(), 0.68 * a.cos(), 0.84);
+            m.ball(p - Z * 0.14, v(0.21, 0.19, 0.25), 0x69354a, 9);
+            eye(
+                m,
+                p,
+                0.145 - i as f32 * 0.019,
+                -s * a,
+                t + 0.8 + a * 0.24,
+                0xff691c,
+            );
+        }
+    }
     // Long jointed filaments flex independently, with light travelling from root to tip.
     for i in 0..11 {
         let a = i as f32 * TAU / 11.;
@@ -178,7 +381,7 @@ pub fn knifefin(m: &mut Mesh, t: f32) {
             7,
         );
     }
-    m.ball(Z * 0.27, v(0.057, 0.057, 0.3), ICE, 10);
+    face(m, Z * 0.51, 1.32, false, t, ICE);
 }
 // Offset spinning shell fragments, held around a stack of luminous orifices.
 pub fn husk(m: &mut Mesh, t: f32) {
@@ -203,36 +406,9 @@ pub fn husk(m: &mut Mesh, t: f32) {
             m.pipe(p - Y * 0.06, p + s * 0.24 - Y * 0.06, 0.022, 0.011, ARC, 6);
         }
     }
-    for j in 0..3 {
-        let p = Z * 0.73 + Y * ((j as f32 - 1.) * 0.32);
-        m.ball(p, v(0.24, 0.17, 0.18), VOID, 9);
-        m.ball(p + Z * 0.15, v(0.13, 0.043, 0.057), ARC, 8);
-        for i in 0..8 {
-            let d = radial(i as f32 * TAU / 8.);
-            m.pipe(
-                p + d * 0.22,
-                p + d * 0.14 + Z * 0.37,
-                0.044,
-                0.004,
-                RIDGE,
-                6,
-            );
-        }
-    }
+    face(m, Z * 0.73 + Y * 0.11, 1.49, true, t, ARC);
+    eye(m, Z * 1.06 + Y * 0.41, 0.097, 0., t + 2., ARC);
 }
-pub fn portrait(t: f32, aspect: f32) -> Mesh {
-    let mut m = Mesh {
-        kind: 5.,
-        origin: v(0.79 * aspect, 0.04 * t.sin(), 0.),
-        yaw: -0.52 + 0.14 * (t * 0.41).sin(),
-        ..Default::default()
-    };
-    siren(&mut m, t);
-    m.origin = Vec3::ZERO;
-    m.yaw = 0.;
-    m
-}
-
 // Local origin at sternum height. The same muzzle drives the bolt and barrel.
 pub fn muzzle(heavy: bool, kick: f32) -> Vec3 {
     v(-0.31, 0.11, if heavy { 1.64 } else { 1.37 }) - Z * kick
@@ -311,33 +487,24 @@ pub fn gunner(m: &mut Mesh, heavy: bool, t: f32, stride: Vec3, kick: f32) {
         }
     }
     let head = chest + v(0., 0.52, 0.1);
-    m.ball(head, v(0.19, 0.26, 0.21), VOID, 12);
+    face(
+        m,
+        head,
+        if heavy { 1.09 } else { 1. },
+        heavy,
+        t,
+        if heavy { 0xff5a32 } else { 0x41caff },
+    );
     for j in -3..=3 {
         let s = j as f32 / 3.;
-        let base = head + v(s * 0.12, -0.09, 0.13);
-        let top = head + v(s * 0.23, 0.22, 0.077);
+        let base = head + v(s * 0.14, 0.16, -0.16);
+        let top = head + v(s * 0.24, 0.31, -0.14);
         let tip = if heavy {
-            head + v(s * 0.26, 0.63 - s.abs() * 0.28, -0.21)
+            head + v(s * 0.31, 0.65 - s.abs() * 0.21, -0.39)
         } else {
-            head + v(s * 0.59, 0.24 + s.abs() * 0.07, -0.34)
+            head + v(s * 0.58, 0.31 + s.abs() * 0.09, -0.39)
         };
-        blade(m, base, top, tip, x * 0.062, armor);
-        m.pipe(
-            base + Z * 0.07,
-            head + v(s * 0.15, 0.13, 0.20),
-            0.006,
-            0.018,
-            glow,
-            6,
-        );
-        m.pipe(
-            base,
-            base - Y * (0.25 - s.abs() * 0.10) + Z * 0.1,
-            0.039,
-            0.002,
-            FANG,
-            6,
-        );
+        blade(m, base, top, tip, x * 0.067, armor);
     }
     m.block(gun - Z * 0.8, v(0.102, 0.136, 0.403), SHELL);
     m.pipe(gun - Z * 0.71, gun, 0.107, 0.061, glow, 12);

@@ -16,7 +16,7 @@ The first build downloads dependencies. The program prints adapter details to Te
 
 ## Title screen
 
-The live Siren portrait opens with *Signal*, a 48-second original theme. Press **M** or click the waveform to toggle the music. It fades out when you enter the campaign. The game runs silently if no output device is available.
+Earth turns beneath four pulsing signals marking fictional alien bases in the Atlantic. The markers are part of the title display. Choose a mission on the trench chart. The game opens with *Signal*, a 48-second original theme. Press **M** or click the waveform to toggle the music. It fades out when you enter the campaign. The game runs silently if no output device is available.
 
 ## Campaign
 
@@ -36,7 +36,9 @@ Select Relay 07 on the trench chart, read Vega’s message and deploy. The map u
 
 ### Captures and research
 
-A successful mission automatically recovers one specimen of each species present and its weapons. Aborted and failed dives yield no samples. Click **Research** from the chart or base, or press **L** there or after a victory. Click Study or press **1–7** in the lab to spend alloy immediately. Each project permanently upgrades the whole squad for this campaign.
+A successful mission automatically recovers one specimen of each species present and its weapons. Aborted and failed dives yield no samples. Click **Research** from the chart or base, or press **L** there or after a victory. Follow the arrows from left to right. Select a gold project or press its number **1–7** to spend alloy immediately. Cyan projects are active. A numbered requirement points to the previous project in that branch. Earlier saves keep all previously studied upgrades.
+
+Start with Siren Gills. The upper branch leads through Knifefin Senses and Warden Tendons to the Arc Rifle. The lower branch leads through Husk Plates and Reaver Carapace to the Void Lance. Each project permanently upgrades the whole squad for this campaign.
 
 ![Nereid lab](lab.png)
 

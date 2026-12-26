@@ -128,7 +128,10 @@ impl Default for Station {
 }
 impl Station {
     fn available(&self, p: Project) -> bool {
-        self.recovered & p.bit() != 0 && self.tech & p.bit() == 0 && self.alloy >= p.price()
+        p.parent().map_or(true, |a| self.tech & a.bit() != 0)
+            && self.recovered & p.bit() != 0
+            && self.tech & p.bit() == 0
+            && self.alloy >= p.price()
     }
     fn power(&self) -> i32 {
         2 + 3 * self.rooms.contains(&5) as i32
@@ -663,7 +666,9 @@ pub fn preview(inst: &wgpu::Instance, assault: bool) {
     c.station.done = 1;
     c.station.alloy = 80;
     c.act(Action::Lab, &mut g);
-    c.act(Action::Study(Project::Warden), &mut g);
+    for p in [Project::Siren, Project::Fin, Project::Warden] {
+        c.act(Action::Study(p), &mut g);
+    }
     shot("lab.png", &c, &g);
 }
 
@@ -672,6 +677,50 @@ mod tests {
     use super::*;
     fn click(c: &mut Campaign, g: &mut Game, x: f32, y: f32) {
         c.click(g, vec2(x / 800. - 1., 1. - y / 450.), 16. / 9.);
+    }
+    #[test]
+    fn older_research_remains_active() {
+        // A player could previously study a weapon before its subject.
+        let station = Station::decode("ABYSS3 43 32 NORMAL 1 90 000060000").unwrap();
+        let mut c = Campaign::fresh(None);
+        c.station = station;
+        c.site = 1;
+        let mut g = Game::new();
+        c.deploy(&mut g);
+        assert!(g.has(Project::Rifle));
+        assert!(!g.has(Project::Warden));
+        assert!(!c.station.available(Project::Rifle));
+        assert_eq!(Station::decode(&c.station.encode()).unwrap(), c.station);
+    }
+    #[test]
+    fn research_branches_gate_and_unlock_independently() {
+        let mut c = Campaign::fresh(None);
+        c.station.done = 7;
+        c.station.recovered = 127;
+        c.station.alloy = 125;
+        c.screen = Lab;
+        let mut g = Game::new();
+        use Project::*;
+        for (p, available) in [
+            (Siren, vec![Siren]),
+            (Husk, vec![Fin, Husk]),
+            (Reaver, vec![Fin, Reaver]),
+            (Lance, vec![Fin, Lance]),
+            (Fin, vec![Fin]),
+            (Warden, vec![Warden]),
+            (Rifle, vec![Rifle]),
+        ] {
+            assert_eq!(
+                research::PROJECTS
+                    .into_iter()
+                    .filter(|&a| c.station.available(a))
+                    .collect::<Vec<_>>(),
+                available
+            );
+            c.act(Action::Study(p), &mut g);
+        }
+        assert_eq!(c.station.tech, 127);
+        assert_eq!(c.station.alloy, 0);
     }
     #[test]
     fn recover_and_research_only_on_success() {
@@ -702,13 +751,18 @@ mod tests {
         c.key(&mut g, K::KeyL);
         assert_eq!(c.screen, Lab);
         let before = c.station.alloy;
-        for _ in 0..2 {
-            click(&mut c, &mut g, 1300., 260. + 5. * 82.);
-        }
+        c.key(&mut g, K::Digit6);
+        click(&mut c, &mut g, 1350., 360.);
+        assert_eq!(c.station.alloy, before);
+        c.key(&mut g, K::Digit1);
+        c.key(&mut g, K::Digit2);
         c.key(&mut g, K::Digit4);
+        for _ in 0..2 {
+            click(&mut c, &mut g, 1350., 360.);
+        }
         c.key(&mut g, K::Digit7);
-        assert_eq!(c.station.alloy, before - 40);
-        assert_eq!(c.station.tech, Project::Rifle.bit() | Project::Warden.bit());
+        assert_eq!(c.station.alloy, before - 70);
+        assert_eq!(c.station.tech, c.station.recovered);
         c.station = Station::decode(&c.station.encode()).unwrap();
         c.key(&mut g, K::KeyM);
         c.key(&mut g, K::Enter);

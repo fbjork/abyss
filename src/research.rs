@@ -13,6 +13,16 @@ pub enum Project {
 use Project::*;
 pub const PROJECTS: [Project; 7] = [Siren, Fin, Husk, Warden, Reaver, Rifle, Lance];
 impl Project {
+    pub fn parent(self) -> Option<Project> {
+        match self {
+            Siren => None,
+            Fin | Husk => Some(Siren),
+            Warden => Some(Fin),
+            Reaver => Some(Husk),
+            Rifle => Some(Warden),
+            Lance => Some(Reaver),
+        }
+    }
     pub fn info(self) -> (&'static str, &'static str) {
         match self {
             Siren => ("SIREN GILLS", "FILTERS EXTEND AIR BY ONE TURN"),

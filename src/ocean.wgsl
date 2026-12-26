@@ -91,18 +91,34 @@ fn luminance(c:vec3f)->f32{return dot(c,vec3f(.26,.63,.11));}
     return vec4f(vec3f(.005,.06,.085)+vec3f(.95,1.2,1.3)*glint*glint,1./o.pos.w);
  }
  if o.k>8.5 && f.info.z<0. {
-    let screen=o.pos.xy/f.info.xy;
-    let q=(screen-vec2f(.75,.46))*vec2f(f.info.x/f.info.y,1.);
-    let shaft=q.x-.34*q.y+sin(t*.13)*.035;
-    let light=exp(-3.4*dot(q,q))*(.34+1.8*pow(1.-screen.y,3.));
-    let dust=vec2f(shaft,q.y*.22);
-    let beams=noise(dust*9.+t*.06)*.64+noise(dust*49.-t*.13)*.26+noise(dust*121.)*.1;
-    var color=vec3f(.002,.007,.014)+vec3f(.012,.166,.228)*light*(.27+beams*beams*2.9);
-    for(var i=0;i<3;i++){
-       let cell=q*(35.+39.*f32(i))+vec2f(-t*.17,t*(.45+.15*f32(i)));
-       let h=hash(floor(cell));
-       let r=length(fract(cell)-.5);
-       color+=vec3f(.45,.78,1.)*smoothstep(.94,1.,h)*exp(-r*r*166.)*(.3+light);
+    // Orthographic Earth, in the same 1600 x 900 coordinates as the base markers.
+    let pixel=(o.pos.xy-.5*f.info.xy)/min(f.info.x/1600.,f.info.y/900.)+vec2f(800.,450.);
+    let disk=(pixel-f.goal.xy)/f.goal.z;
+    let radius=length(disk);
+    let cell=pixel/4.;
+    let seed=hash(floor(cell));
+    let stars=smoothstep(.98,1.,seed)*exp(-95.*dot(fract(cell)-.5,fract(cell)-.5));
+    let sun=normalize(vec3f(-.76,.67,.24));
+    let light=clamp(dot(vec3f(disk.x,-disk.y,0.),sun)*.5+.52,.05,1.);
+    let halo=vec3f(.045,.47,1.)*light*light;
+    var color=vec3f(.0006,.003,.009)+stars*vec3f(.56,.79,1.)
+       +halo*(.22*exp(-8.*abs(radius-1.))+1.3*exp(-78.*abs(radius-1.)));
+    if radius<1. {
+       let n=vec3f(disk.x,-disk.y,sqrt(max(0.,1.-radius*radius)));
+       let uv=vec2f(fract(.5+(atan2(n.x,n.z)+f.goal.w)/6.2831853),.5-asin(n.y)/3.14159265);
+       let texel=textureSampleLevel(maps,repeat_smp,vec2f(fract(uv.x*2.),uv.y),8+i32(uv.x*2.),0.);
+       let daylight=max(0.,dot(n,sun));
+       let ocean=smoothstep(.012,.062,texel.b-texel.r);
+       let water=vec3f(.004,.075,.16)*(.45+texel.b*3.);
+       let land=pow(texel.rgb,vec3f(2.1))*vec3f(.7,.91,.98);
+       let albedo=mix(land,water,ocean);
+       let cloud=clamp(texel.a*1.85,0.,1.);
+       let shine=pow(max(dot(n,normalize(sun+vec3f(0.,0.,1.))),0.),48.);
+       color=mix(albedo,vec3f(.61,.8,1.),cloud)*(.044+daylight*1.4)
+          +vec3f(.37,.7,.85)*shine*ocean*(1.-cloud)
+          +halo*pow(1.-n.z,2.)*1.9+vec3f(.001,.004,.012);
+       let grid=abs(fract(uv*vec2f(24.,12.)+.5)-.5);
+       color+=vec3f(.002,.015,.021)*(1.-smoothstep(.0,.012,min(grid.x,grid.y)));
     }
     return vec4f(color,50.);
  }
@@ -240,14 +256,9 @@ fn luminance(c:vec3f)->f32{return dot(c,vec3f(.26,.63,.11));}
     let gloss=pow(max(dot(n,normalize(key+v)),0.),37.);
     let back=pow(max(dot(n,normalize(vec3f(.85,.53,.05))),0.),6.);
     col=albedo*(.21+.7*edge)*(.46+.55*facets)+vec3f(.29,.78,.92)*(rim*.42+gloss*.92+back*.38);
-    if f.info.z<0. {
-        let core=vec3f(.79*f.info.x/f.info.y-.34,.04*sin(t),.62);
-        col+=vec3f(1.,.116,.035)*exp(-distance(core,p)*2.85)*(.7+rim);
-        col*=.7+.3*vis;
-    }
     if o.c.r>.98 || o.c.b>.99 {col=o.c*(1.86+.35*sin(4.*t+p.y*5.));}
  }
- if f.info.z<0. {return vec4f(pow(max(col,vec3f(0.)),vec3f(2.2)),1./o.pos.w);}
+
  if ground {
  let pool=exp(-dot(p.xz-vec2f(-2.4,2.),p.xz-vec2f(-2.4,2.))*.043);
  col+=vec3f(.83,.89,.72)*ca*vis*(.17+.46*sunField+.49*pool)*ao;

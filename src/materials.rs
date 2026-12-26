@@ -24,7 +24,7 @@ pub fn upload(d: &Device, q: &Queue) -> TextureView {
         size: Extent3d {
             width: SIDE,
             height: SIDE,
-            depth_or_array_layers: (sets.len() * 2) as u32,
+            depth_or_array_layers: (sets.len() * 2 + 2) as u32,
         },
         mip_level_count: levels,
         sample_count: 1,
@@ -87,6 +87,49 @@ pub fn upload(d: &Device, q: &Queue) -> TextureView {
                 data.truncate((4 * size * size) as usize)
             }
         }
+    }
+    // Pack the 2:1 Earth into two square layers, with clouds in alpha.
+    let earth = jpeg_decoder::Decoder::new(&include_bytes!("../assets/earth_atmos_2048.jpg")[..])
+        .decode()
+        .unwrap();
+    let mut decoder = png::Decoder::new(&include_bytes!("../assets/earth_clouds_1024.png")[..]);
+    decoder.set_transformations(png::Transformations::EXPAND);
+    let mut reader = decoder.read_info().unwrap();
+    let mut clouds = vec![0; reader.output_buffer_size()];
+    let info = reader.next_frame(&mut clouds).unwrap();
+    assert_eq!(info.color_type, png::ColorType::Rgba);
+    for half in 0..2 {
+        let mut rgba = Vec::with_capacity(4 * 1024 * 1024);
+        for y in 0..1024 {
+            for x in half * 1024..(half + 1) * 1024 {
+                let k = (y * 2048 + x) * 3;
+                rgba.extend_from_slice(&earth[k..k + 3]);
+                rgba.push(clouds[((y / 2) * 1024 + x / 2) * 4 + 3]);
+            }
+        }
+        q.write_texture(
+            ImageCopyTexture {
+                texture: &texture,
+                mip_level: 0,
+                origin: Origin3d {
+                    x: 0,
+                    y: 0,
+                    z: 8 + half as u32,
+                },
+                aspect: TextureAspect::All,
+            },
+            &rgba,
+            ImageDataLayout {
+                offset: 0,
+                bytes_per_row: Some(SIDE * 4),
+                rows_per_image: None,
+            },
+            Extent3d {
+                width: SIDE,
+                height: SIDE,
+                depth_or_array_layers: 1,
+            },
+        );
     }
     texture.create_view(&Default::default())
 }

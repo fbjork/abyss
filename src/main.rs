@@ -27,6 +27,9 @@ use winit::{
 };
 use world::*;
 type Cell = (i32, i32);
+fn globe(time: f32) -> (f32, f32, f32, f32) {
+    (1115., 450., 373., -0.56 + 0.17 * (time * 0.085).sin())
+}
 struct Game {
     tech: u8,
     dive: Option<campaign::Dive>,
@@ -378,22 +381,27 @@ impl Game {
                 .extend(self.dive.map_or(0., |d| d.site as f32))
                 .to_array(),
         );
-        data.extend([
-            self.goal.0 as f32,
-            self.goal.1 as f32,
-            self.kick(),
-            self.impact(),
-        ]);
+        if title {
+            let (x, y, r, lon) = globe(self.time);
+            data.extend([x, y, r, lon]);
+        } else {
+            data.extend([
+                self.goal.0 as f32,
+                self.goal.1 as f32,
+                self.kick(),
+                self.impact(),
+            ]);
+        }
         let aspect = w as f32 / h as f32;
         if let Some(c) = menu {
-            if matches!(c.screen, Screen::Base | Screen::Chart) {
+            if matches!(c.screen, Screen::Base | Screen::Chart | Screen::Lab) {
                 let mut m = mesh::Mesh::default();
                 c.overlay(&mut m, cursor, aspect, self);
                 return g.draw_ui(target, &data, &m);
             }
         }
         let mut m = if title {
-            xeno::portrait(self.time, aspect)
+            mesh::Mesh::default()
         } else {
             actors(self)
         };
